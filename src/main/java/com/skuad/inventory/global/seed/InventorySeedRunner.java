@@ -107,15 +107,14 @@ public class InventorySeedRunner implements ApplicationRunner {
     }
 
     private void seedStocksAndInitialMovements() throws IOException {
-        int stockRows = count("SELECT count(*) FROM stock");
-        int movementRows = count("SELECT count(*) FROM stock_movement");
-        if (stockRows > 0) {
-            log.info("재고 시드: 재고가 이미 {}행 있어 재고·초기 원장은 건너뜀", stockRows);
+        // 재고부터 본다: 재고가 있으면 원장은 볼 필요가 없다. 둘 다 '있는지'만 확인해서 한 행만 찾으면 끝난다(전체 건수를 세지 않음)
+        if (exists("SELECT EXISTS (SELECT 1 FROM stock)")) {
+            log.info("재고 시드: 재고가 이미 있어 재고·초기 원장은 건너뜀");
             return;
         }
-        if (movementRows > 0) {
+        if (exists("SELECT EXISTS (SELECT 1 FROM stock_movement)")) {
             // 재고는 비었는데 이동 원장(초기 원장·입고·출고·조정)이 남은 상태: 그 위에 기초 재고를 얹으면 원장 합계가 현재고와 어긋난다
-            log.warn("재고 시드: 재고는 비었지만 이동 원장이 {}건 남아 있어 적재하지 않음(DB 상태 확인 필요)", movementRows);
+            log.warn("재고 시드: 재고는 비었지만 이동 원장이 남아 있어 적재하지 않음(DB 상태 확인 필요)");
             return;
         }
         List<String[]> rows = readCsv(stockFile, STOCK_HEADER);
@@ -159,9 +158,8 @@ public class InventorySeedRunner implements ApplicationRunner {
         return rows;
     }
 
-    private int count(String sql) {
-        Integer value = jdbcTemplate.queryForObject(sql, Integer.class);
-        return (value == null) ? 0 : value;
+    private boolean exists(String sql) {
+        return Boolean.TRUE.equals(jdbcTemplate.queryForObject(sql, Boolean.class));
     }
 
     private static int insertedCount(int[] counts) {
