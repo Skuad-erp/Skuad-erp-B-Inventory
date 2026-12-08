@@ -11,6 +11,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.transaction.annotation.Transactional;
 
 /** 시드: 창고 85, 부품 사본 42, 재고 801, 초기 원장 752 (dev 프로파일) */
 @SpringBootTest
@@ -67,6 +68,27 @@ class InventorySeedRunnerTest {
         assertThat(count("SELECT count(*) FROM item_snapshot")).isEqualTo(42);
         assertThat(count("SELECT count(*) FROM stock")).isEqualTo(801);
         assertThat(count("SELECT count(*) FROM stock_movement")).isEqualTo(752);
+    }
+
+    @Test
+    @Transactional
+    void 재고만_비고_초기_원장이_남아_있으면_다시_실행해도_기초_원장을_또_쌓지_않는다() throws Exception {
+        jdbcTemplate.update("DELETE FROM stock");
+
+        inventorySeedRunner.run(new DefaultApplicationArguments());
+
+        assertThat(count("SELECT count(*) FROM stock")).isZero();
+        assertThat(count("SELECT count(*) FROM stock_movement WHERE source_type = 'SEED'")).isEqualTo(752);
+    }
+
+    @Test
+    void 같은_창고_부품의_초기_원장은_DB가_두_번_받지_않는다() {
+        assertThatThrownBy(() -> jdbcTemplate.update("""
+                INSERT INTO stock_movement (warehouse_id, sku, delta, qty_after, movement_type, reason,
+                                            source_type, actor_employee_no, actor_name)
+                SELECT warehouse_id, sku, delta, qty_after, movement_type, reason, source_type, actor_employee_no, actor_name
+                FROM stock_movement WHERE source_type = 'SEED' LIMIT 1"""))
+                .hasMessageContaining("uk_mv_seed_once");
     }
 
     @Test
