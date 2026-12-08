@@ -31,3 +31,12 @@ management:
       exposure:
         include: health
 
+inventory:
+  seed:
+    # 창고 85·부품 사본 42는 모든 프로파일에서 적재 (ERD §7). 이미 있는 코드·SKU는 건너뜀
+    enabled: true
+    warehouses: classpath:seed/warehouses.csv
+    items: classpath:seed/items.csv
+    stocks: classpath:seed/initial_stocks.csv
+    # 재고 801·초기 원장 752(데모 데이터)는 dev 프로파일에서만 (NFR-08)
+    demo-enabled: false

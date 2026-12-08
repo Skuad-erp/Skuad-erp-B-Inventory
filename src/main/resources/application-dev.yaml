@@ -6,3 +6,7 @@ spring:
     url: ${DB_URL:jdbc:postgresql://localhost:5434/inventory_db}
     username: ${DB_USERNAME:inventory}
     password: ${DB_PASSWORD:inventory}
+
+inventory:
+  seed:
+    demo-enabled: true   # 재고 801·초기 원장 752 적재
