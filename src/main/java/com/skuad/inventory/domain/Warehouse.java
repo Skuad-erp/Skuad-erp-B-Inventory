@@ -1,0 +1,73 @@
+package com.skuad.inventory.domain;
+
+import java.time.Instant;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+import jakarta.persistence.Version;
+import lombok.AccessLevel;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import org.hibernate.annotations.CreationTimestamp;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.annotations.SourceType;
+import org.hibernate.annotations.UpdateTimestamp;
+import org.hibernate.type.SqlTypes;
+
+/**
+ * 창고 = 소속 명단 (FR-WH-01~04, FR-TN-01~02).
+ * 지점 창고 코드가 곧 지점 사용자의 소속 코드다(D-02). 담당 본사 창고는 코드로만 들고 있다(DB FK가 존재를 보장).
+ * 지금은 조회만 한다. 등록·수정·비활성화(WH-API-01·04·05)는 창고 관리 이슈에서 메서드를 더한다.
+ */
+@Entity
+@Table(name = "warehouse")
+@Getter
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
+public class Warehouse {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @Column(nullable = false, length = 20, updatable = false)
+    private String code;
+
+    @Column(nullable = false, length = 50)
+    private String name;
+
+    @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.NAMED_ENUM)
+    @Column(nullable = false, updatable = false)
+    private WarehouseType type;
+
+    @Column(length = 200)
+    private String address;
+
+    /** 담당 본사 창고 코드. BRANCH만 있고 HQ는 null (DB 제약 ck_warehouse_supply) */
+    @Column(length = 20)
+    private String supplyWarehouseCode;
+
+    @Column(nullable = false)
+    private boolean active;
+
+    @Version
+    private long version;
+
+    @CreationTimestamp(source = SourceType.DB)
+    @Column(nullable = false, updatable = false)
+    private Instant createdAt;
+
+    @UpdateTimestamp(source = SourceType.DB)
+    @Column(nullable = false)
+    private Instant updatedAt;
+
+    public boolean isBranch() {
+        return type == WarehouseType.BRANCH;
+    }
+}
