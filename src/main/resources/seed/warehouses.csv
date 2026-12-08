@@ -1,0 +1,86 @@
+code,name,type,address,supply_warehouse_code,active
+WH-HQ-001,서울 창고,HQ,서울특별시 영등포구,,true
+WH-HQ-002,부산 창고,HQ,부산광역시 강서구 미음동,,true
+WH-HQ-003,광주 창고,HQ,광주광역시 광산구 평동,,true
+WH-HQ-004,대전 창고,HQ,대전광역시 대덕구 대화동,,true
+WH-HQ-005,대구 창고,HQ,대구광역시 달성군 논공읍,,true
+WH-BR-001,서울 강남지점,BRANCH,서울특별시 강남구 테헤란로,WH-HQ-001,true
+WH-BR-002,서울 서초지점,BRANCH,서울특별시 서초구 서초동,WH-HQ-001,true
+WH-BR-003,서울 송파지점,BRANCH,서울특별시 송파구 잠실동,WH-HQ-001,true
+WH-BR-004,서울 강동지점,BRANCH,서울특별시 강동구 천호동,WH-HQ-001,true
+WH-BR-005,서울 마포지점,BRANCH,서울특별시 마포구 공덕동,WH-HQ-001,true
+WH-BR-006,서울 영등포지점,BRANCH,서울특별시 영등포구 여의도동,WH-HQ-001,true
+WH-BR-007,서울 구로지점,BRANCH,서울특별시 구로구 구로동,WH-HQ-001,true
+WH-BR-008,서울 강서지점,BRANCH,서울특별시 강서구 화곡동,WH-HQ-001,true
+WH-BR-009,서울 노원지점,BRANCH,서울특별시 노원구 상계동,WH-HQ-001,true
+WH-BR-010,서울 성북지점,BRANCH,서울특별시 성북구 길음동,WH-HQ-001,true
+WH-BR-011,서울 은평지점,BRANCH,서울특별시 은평구 불광동,WH-HQ-001,true
+WH-BR-012,서울 관악지점,BRANCH,서울특별시 관악구 봉천동,WH-HQ-001,true
+WH-BR-013,서울 장안평지점,BRANCH,서울특별시 동대문구 장안동,WH-HQ-001,true
+WH-BR-014,서울 용산지점,BRANCH,서울특별시 용산구 한강로동,WH-HQ-001,true
+WH-BR-015,서울 광진지점,BRANCH,서울특별시 광진구 자양동,WH-HQ-001,true
+WH-BR-016,서울 중랑지점,BRANCH,서울특별시 중랑구 면목동,WH-HQ-001,false
+WH-BR-017,성남 분당지점,BRANCH,경기도 성남시 분당구 정자로,WH-HQ-001,true
+WH-BR-018,수원 영통지점,BRANCH,경기도 수원시 영통구 영통동,WH-HQ-001,true
+WH-BR-019,수원 장안지점,BRANCH,경기도 수원시 장안구 정자동,WH-HQ-001,true
+WH-BR-020,용인 수지지점,BRANCH,경기도 용인시 수지구 풍덕천동,WH-HQ-001,true
+WH-BR-021,용인 기흥지점,BRANCH,경기도 용인시 기흥구 구갈동,WH-HQ-001,true
+WH-BR-022,고양 일산지점,BRANCH,경기도 고양시 일산동구 장항동,WH-HQ-001,true
+WH-BR-023,부천 중동지점,BRANCH,경기도 부천시 원미구 중동,WH-HQ-001,true
+WH-BR-024,안양 평촌지점,BRANCH,경기도 안양시 동안구 평촌동,WH-HQ-001,true
+WH-BR-025,화성 동탄지점,BRANCH,경기도 화성시 동탄대로,WH-HQ-001,true
+WH-BR-026,평택 비전지점,BRANCH,경기도 평택시 비전동,WH-HQ-001,true
+WH-BR-027,의정부 민락지점,BRANCH,경기도 의정부시 민락동,WH-HQ-001,true
+WH-BR-028,남양주 다산지점,BRANCH,경기도 남양주시 다산동,WH-HQ-001,true
+WH-BR-029,김포 장기지점,BRANCH,경기도 김포시 장기동,WH-HQ-001,true
+WH-BR-030,파주 운정지점,BRANCH,경기도 파주시 운정동,WH-HQ-001,true
+WH-BR-031,인천 송도지점,BRANCH,인천광역시 연수구 송도동,WH-HQ-001,true
+WH-BR-032,인천 부평지점,BRANCH,인천광역시 부평구 부평동,WH-HQ-001,true
+WH-BR-033,인천 구월지점,BRANCH,인천광역시 남동구 구월동,WH-HQ-001,true
+WH-BR-034,인천 청라지점,BRANCH,인천광역시 서구 청라동,WH-HQ-001,true
+WH-BR-035,춘천 석사지점,BRANCH,강원특별자치도 춘천시 석사동,WH-HQ-001,true
+WH-BR-036,원주 무실지점,BRANCH,강원특별자치도 원주시 무실동,WH-HQ-001,true
+WH-BR-037,강릉 교동지점,BRANCH,강원특별자치도 강릉시 교동,WH-HQ-001,true
+WH-BR-038,부산 광안리지점,BRANCH,부산광역시 수영구 광안동,WH-HQ-002,true
+WH-BR-039,부산 해운대지점,BRANCH,부산광역시 해운대구 우동,WH-HQ-002,true
+WH-BR-040,부산 서면지점,BRANCH,부산광역시 부산진구 부전동,WH-HQ-002,true
+WH-BR-041,부산 사상지점,BRANCH,부산광역시 사상구 괘법동,WH-HQ-002,true
+WH-BR-042,부산 동래지점,BRANCH,부산광역시 동래구 온천동,WH-HQ-002,true
+WH-BR-043,부산 하단지점,BRANCH,부산광역시 사하구 하단동,WH-HQ-002,true
+WH-BR-044,부산 명지지점,BRANCH,부산광역시 강서구 명지동,WH-HQ-002,true
+WH-BR-045,울산 삼산지점,BRANCH,울산광역시 남구 삼산동,WH-HQ-002,true
+WH-BR-046,울산 무거지점,BRANCH,울산광역시 남구 무거동,WH-HQ-002,true
+WH-BR-047,울산 호계지점,BRANCH,울산광역시 북구 호계동,WH-HQ-002,true
+WH-BR-048,창원 상남지점,BRANCH,경상남도 창원시 성산구 상남동,WH-HQ-002,true
+WH-BR-049,창원 마산지점,BRANCH,경상남도 창원시 마산회원구 양덕동,WH-HQ-002,true
+WH-BR-050,김해 장유지점,BRANCH,경상남도 김해시 장유동,WH-HQ-002,true
+WH-BR-051,진주 평거지점,BRANCH,경상남도 진주시 평거동,WH-HQ-002,true
+WH-BR-052,양산 물금지점,BRANCH,경상남도 양산시 물금읍,WH-HQ-002,true
+WH-BR-053,광주 상무지점,BRANCH,광주광역시 서구 치평동,WH-HQ-003,true
+WH-BR-054,광주 수완지점,BRANCH,광주광역시 광산구 수완동,WH-HQ-003,true
+WH-BR-055,광주 첨단지점,BRANCH,광주광역시 광산구 쌍암동,WH-HQ-003,true
+WH-BR-056,전주 효자지점,BRANCH,전북특별자치도 전주시 완산구 효자동,WH-HQ-003,true
+WH-BR-057,군산 수송지점,BRANCH,전북특별자치도 군산시 수송동,WH-HQ-003,true
+WH-BR-058,순천 연향지점,BRANCH,전라남도 순천시 연향동,WH-HQ-003,true
+WH-BR-059,여수 학동지점,BRANCH,전라남도 여수시 학동,WH-HQ-003,true
+WH-BR-060,제주 노형지점,BRANCH,제주특별자치도 제주시 노형동,WH-HQ-003,true
+WH-BR-061,대전 둔산지점,BRANCH,대전광역시 서구 둔산동,WH-HQ-004,true
+WH-BR-062,대전 유성지점,BRANCH,대전광역시 유성구 봉명동,WH-HQ-004,true
+WH-BR-063,대전 대흥지점,BRANCH,대전광역시 중구 대흥동,WH-HQ-004,true
+WH-BR-064,세종 나성지점,BRANCH,세종특별자치시 나성동,WH-HQ-004,true
+WH-BR-065,청주 율량지점,BRANCH,충청북도 청주시 청원구 율량동,WH-HQ-004,true
+WH-BR-066,청주 가경지점,BRANCH,충청북도 청주시 흥덕구 가경동,WH-HQ-004,true
+WH-BR-067,충주 연수지점,BRANCH,충청북도 충주시 연수동,WH-HQ-004,true
+WH-BR-068,천안 불당지점,BRANCH,충청남도 천안시 서북구 불당동,WH-HQ-004,true
+WH-BR-069,천안 두정지점,BRANCH,충청남도 천안시 서북구 두정동,WH-HQ-004,true
+WH-BR-070,아산 배방지점,BRANCH,충청남도 아산시 배방읍,WH-HQ-004,true
+WH-BR-071,서산 예천지점,BRANCH,충청남도 서산시 예천동,WH-HQ-004,true
+WH-BR-072,대구 수성지점,BRANCH,대구광역시 수성구 범어동,WH-HQ-005,true
+WH-BR-073,대구 동성로지점,BRANCH,대구광역시 중구 동성로,WH-HQ-005,true
+WH-BR-074,대구 칠곡지점,BRANCH,대구광역시 북구 구암동,WH-HQ-005,true
+WH-BR-075,대구 상인지점,BRANCH,대구광역시 달서구 상인동,WH-HQ-005,true
+WH-BR-076,대구 율하지점,BRANCH,대구광역시 동구 율하동,WH-HQ-005,true
+WH-BR-077,포항 양덕지점,BRANCH,경상북도 포항시 북구 양덕동,WH-HQ-005,true
+WH-BR-078,구미 인동지점,BRANCH,경상북도 구미시 인동동,WH-HQ-005,true
+WH-BR-079,경주 황성지점,BRANCH,경상북도 경주시 황성동,WH-HQ-005,true
+WH-BR-080,안동 옥동지점,BRANCH,경상북도 안동시 옥동,WH-HQ-005,true
