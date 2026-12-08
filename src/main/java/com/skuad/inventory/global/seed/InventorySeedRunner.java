@@ -23,8 +23,9 @@ import org.springframework.transaction.annotation.Transactional;
  * Inventory 시드 적재 (ERD §7, NFR-08, D-14).
  * 1) 창고 85: 모든 프로파일. 본사를 먼저 넣는다(지점이 담당 본사 창고를 참조)
  * 2) 부품 사본 42: 모든 프로파일. 재고보다 먼저(stock.sku → item_snapshot FK)
- * 3) 재고 801 + 초기 원장 752: demo-enabled(dev)일 때만. 재고 테이블이 비어 있을 때만 한 번에 넣는다
- * 몇 번 재기동해도 결과가 같다(이미 있는 창고·부품은 건너뛰고, 재고가 있으면 재고·원장은 통째로 건너뜀).
+ * 3) 재고 801 + 초기 원장 752: demo-enabled(dev)일 때만. 재고와 초기 원장이 둘 다 비어 있을 때만 한 번에 넣는다
+ * 몇 번 재기동해도 결과가 같다(이미 있는 창고·부품은 건너뛰고, 재고나 초기 원장이 있으면 재고·원장은 통째로 건너뜀).
+ * 하나라도 실패하면 전부 롤백한다(CSV 읽기 실패 같은 checked 예외 포함).
  */
 @Slf4j
 @Component
@@ -80,7 +81,7 @@ public class InventorySeedRunner implements ApplicationRunner {
     private boolean demoEnabled;
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class) // 어떤 예외든 롤백
     public void run(ApplicationArguments args) throws IOException {
         seedWarehouses();
         seedItemSnapshots();
@@ -106,9 +107,15 @@ public class InventorySeedRunner implements ApplicationRunner {
     }
 
     private void seedStocksAndInitialMovements() throws IOException {
-        Integer existing = jdbcTemplate.queryForObject("SELECT count(*) FROM stock", Integer.class);
-        if (existing != null && existing > 0) {
-            log.info("재고 시드: 재고가 이미 {}행 있어 재고·초기 원장은 건너뜀", existing);
+        int stockRows = count("SELECT count(*) FROM stock");
+        int seedMovements = count("SELECT count(*) FROM stock_movement WHERE source_type = 'SEED'");
+        if (stockRows > 0) {
+            log.info("재고 시드: 재고가 이미 {}행 있어 재고·초기 원장은 건너뜀", stockRows);
+            return;
+        }
+        if (seedMovements > 0) {
+            // 재고만 지워지고 초기 원장은 남은 상태: 다시 넣으면 기초 원장이 두 번 쌓여 합계가 깨진다
+            log.warn("재고 시드: 재고는 비었지만 초기 원장이 {}건 남아 있어 적재하지 않음(DB 상태 확인 필요)", seedMovements);
             return;
         }
         List<String[]> rows = readCsv(stockFile, STOCK_HEADER);
@@ -150,6 +157,11 @@ public class InventorySeedRunner implements ApplicationRunner {
             }
         }
         return rows;
+    }
+
+    private int count(String sql) {
+        Integer value = jdbcTemplate.queryForObject(sql, Integer.class);
+        return (value == null) ? 0 : value;
     }
 
     private static int insertedCount(int[] counts) {
