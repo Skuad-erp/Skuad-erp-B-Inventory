@@ -1,0 +1,14 @@
+# 이미지 빌드에 쓰는 파일만 남기고 나머지는 전부 제외 (build/, .gradle/, .idea/, .env 등)
+**
+!Dockerfile
+!.dockerignore
+!gradlew
+!build.gradle
+!settings.gradle
+!gradle/
+!gradle/wrapper/
+!gradle/wrapper/gradle-wrapper.jar
+!gradle/wrapper/gradle-wrapper.properties
+!src/
+!src/main/
+!src/main/**
