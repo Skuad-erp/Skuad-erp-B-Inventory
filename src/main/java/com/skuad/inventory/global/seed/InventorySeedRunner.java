@@ -23,8 +23,8 @@ import org.springframework.transaction.annotation.Transactional;
  * Inventory 시드 적재 (ERD §7, NFR-08, D-14).
  * 1) 창고 85: 모든 프로파일. 본사를 먼저 넣는다(지점이 담당 본사 창고를 참조)
  * 2) 부품 사본 42: 모든 프로파일. 재고보다 먼저(stock.sku → item_snapshot FK)
- * 3) 재고 801 + 초기 원장 752: demo-enabled(dev)일 때만. 재고와 초기 원장이 둘 다 비어 있을 때만 한 번에 넣는다
- * 몇 번 재기동해도 결과가 같다(이미 있는 창고·부품은 건너뛰고, 재고나 초기 원장이 있으면 재고·원장은 통째로 건너뜀).
+ * 3) 재고 801 + 초기 원장 752: demo-enabled(dev)일 때만. 재고와 이동 원장이 둘 다 비어 있을 때만 한 번에 넣는다
+ * 몇 번 재기동해도 결과가 같다(이미 있는 창고·부품은 건너뛰고, 재고나 이동 원장이 있으면 재고·원장은 통째로 건너뜀).
  * 하나라도 실패하면 전부 롤백한다(CSV 읽기 실패 같은 checked 예외 포함).
  */
 @Slf4j
@@ -107,15 +107,14 @@ public class InventorySeedRunner implements ApplicationRunner {
     }
 
     private void seedStocksAndInitialMovements() throws IOException {
-        int stockRows = count("SELECT count(*) FROM stock");
-        int seedMovements = count("SELECT count(*) FROM stock_movement WHERE source_type = 'SEED'");
-        if (stockRows > 0) {
-            log.info("재고 시드: 재고가 이미 {}행 있어 재고·초기 원장은 건너뜀", stockRows);
+        // 재고부터 본다: 재고가 있으면 원장은 볼 필요가 없다. 둘 다 '있는지'만 확인해서 한 행만 찾으면 끝난다(전체 건수를 세지 않음)
+        if (exists("SELECT EXISTS (SELECT 1 FROM stock)")) {
+            log.info("재고 시드: 재고가 이미 있어 재고·초기 원장은 건너뜀");
             return;
         }
-        if (seedMovements > 0) {
-            // 재고만 지워지고 초기 원장은 남은 상태: 다시 넣으면 기초 원장이 두 번 쌓여 합계가 깨진다
-            log.warn("재고 시드: 재고는 비었지만 초기 원장이 {}건 남아 있어 적재하지 않음(DB 상태 확인 필요)", seedMovements);
+        if (exists("SELECT EXISTS (SELECT 1 FROM stock_movement)")) {
+            // 재고는 비었는데 이동 원장(초기 원장·입고·출고·조정)이 남은 상태: 그 위에 기초 재고를 얹으면 원장 합계가 현재고와 어긋난다
+            log.warn("재고 시드: 재고는 비었지만 이동 원장이 남아 있어 적재하지 않음(DB 상태 확인 필요)");
             return;
         }
         List<String[]> rows = readCsv(stockFile, STOCK_HEADER);
@@ -159,9 +158,8 @@ public class InventorySeedRunner implements ApplicationRunner {
         return rows;
     }
 
-    private int count(String sql) {
-        Integer value = jdbcTemplate.queryForObject(sql, Integer.class);
-        return (value == null) ? 0 : value;
+    private boolean exists(String sql) {
+        return Boolean.TRUE.equals(jdbcTemplate.queryForObject(sql, Boolean.class));
     }
 
     private static int insertedCount(int[] counts) {
