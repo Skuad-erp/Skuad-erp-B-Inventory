@@ -82,6 +82,29 @@ class InventorySeedRunnerTest {
     }
 
     @Test
+    @Transactional
+    void 재고는_비고_초기_원장_없이_조정_원장만_남아_있어도_기초_재고를_얹지_않는다() throws Exception {
+        // 데모 시드를 받은 적 없는 DB에 운영 원장(조정)만 남고 재고가 비워진 상태를 만든다 (TRUNCATE는 행 트리거를 타지 않고, 테스트 끝에 롤백된다)
+        jdbcTemplate.execute("TRUNCATE stock, stock_movement");
+        jdbcTemplate.update("""
+                INSERT INTO stock_adjustment (adjustment_no, warehouse_id, sku, adjust_type, requested_qty,
+                                              before_qty, after_qty, reason, actor_employee_no, actor_name)
+                SELECT 'ADJ-2026-0001', id, 'ENG-OIL-5W30-1L', 'INCREASE', 5, 0, 5, 'MISSING_INBOUND', 'HQ001', '테스트'
+                FROM warehouse WHERE code = 'WH-HQ-001'""");
+        jdbcTemplate.update("""
+                INSERT INTO stock_movement (warehouse_id, sku, delta, qty_after, movement_type, reason,
+                                            source_type, source_no, adjustment_id, actor_employee_no, actor_name)
+                SELECT warehouse_id, sku, 5, 5, 'ADJUST', 'MISSING_INBOUND', 'ADJ', adjustment_no, id, actor_employee_no, actor_name
+                FROM stock_adjustment WHERE adjustment_no = 'ADJ-2026-0001'""");
+
+        inventorySeedRunner.run(new DefaultApplicationArguments());
+
+        assertThat(count("SELECT count(*) FROM stock")).isZero();
+        assertThat(count("SELECT count(*) FROM stock_movement")).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM stock_movement WHERE source_type = 'SEED'")).isZero();
+    }
+
+    @Test
     void 같은_창고_부품의_초기_원장은_DB가_두_번_받지_않는다() {
         assertThatThrownBy(() -> jdbcTemplate.update("""
                 INSERT INTO stock_movement (warehouse_id, sku, delta, qty_after, movement_type, reason,
