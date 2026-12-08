@@ -1,0 +1,178 @@
+package com.skuad.inventory.global.seed;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.ApplicationArguments;
+import org.springframework.boot.ApplicationRunner;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.core.io.Resource;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * Inventory 시드 적재 (ERD §7, NFR-08, D-14).
+ * 1) 창고 85: 모든 프로파일. 본사를 먼저 넣는다(지점이 담당 본사 창고를 참조)
+ * 2) 부품 사본 42: 모든 프로파일. 재고보다 먼저(stock.sku → item_snapshot FK)
+ * 3) 재고 801 + 초기 원장 752: demo-enabled(dev)일 때만. 재고와 초기 원장이 둘 다 비어 있을 때만 한 번에 넣는다
+ * 몇 번 재기동해도 결과가 같다(이미 있는 창고·부품은 건너뛰고, 재고나 초기 원장이 있으면 재고·원장은 통째로 건너뜀).
+ * 하나라도 실패하면 전부 롤백한다(CSV 읽기 실패 같은 checked 예외 포함).
+ */
+@Slf4j
+@Component
+@RequiredArgsConstructor
+@ConditionalOnProperty(prefix = "inventory.seed", name = "enabled", havingValue = "true")
+public class InventorySeedRunner implements ApplicationRunner {
+
+    private static final String WAREHOUSE_HEADER = "code,name,type,address,supply_warehouse_code,active";
+    private static final String ITEM_HEADER = "sku,name,category,unit,safety_stock,unit_price,active";
+    private static final String STOCK_HEADER = "sku,warehouse_code,current_stock,reserved_stock,safety_stock,location";
+
+    private static final String INSERT_WAREHOUSE = """
+            INSERT INTO warehouse (code, name, type, address, supply_warehouse_code, active)
+            VALUES (?, ?, CAST(? AS warehouse_type), ?, ?, ?)
+            ON CONFLICT (code) DO NOTHING
+            """;
+
+    /** 시드 사본의 원본 수정 시각은 아주 옛날로 둔다 → Item이 보내는 진짜 사본(IV-API-06)이 항상 이긴다 */
+    private static final String INSERT_SNAPSHOT = """
+            INSERT INTO item_snapshot (sku, name, category, unit, default_safety_stock, active, source_updated_at)
+            VALUES (?, ?, ?, CAST(? AS item_unit), ?, ?, TIMESTAMPTZ '2000-01-01 00:00:00+00')
+            ON CONFLICT (sku) DO NOTHING
+            """;
+
+    /** 창고 코드로 창고 id를 찾아 넣는다. 예약량(reserved_stock)은 적재하지 않는다(D-18) */
+    private static final String INSERT_STOCK = """
+            INSERT INTO stock (warehouse_id, sku, current_qty, safety_stock, location)
+            SELECT id, ?, ?, ?, ? FROM warehouse WHERE code = ?
+            """;
+
+    /** 현재고가 0보다 큰 재고 행마다 초기 원장 1건 (D-14: ADJUST, 사유 초기 재고, 실행자 SYSTEM) */
+    private static final String INSERT_INITIAL_MOVEMENTS = """
+            INSERT INTO stock_movement (warehouse_id, sku, delta, qty_after, movement_type, reason,
+                                        source_type, actor_employee_no, actor_name)
+            SELECT warehouse_id, sku, current_qty, current_qty, 'ADJUST', 'INITIAL_STOCK', 'SEED', 'SYSTEM', '시스템'
+            FROM stock
+            WHERE current_qty > 0
+            """;
+
+    private final JdbcTemplate jdbcTemplate;
+
+    @Value("${inventory.seed.warehouses}")
+    private Resource warehouseFile;
+
+    @Value("${inventory.seed.items}")
+    private Resource itemFile;
+
+    @Value("${inventory.seed.stocks}")
+    private Resource stockFile;
+
+    /** 재고·초기 원장(데모 데이터)까지 넣을지. dev 프로파일에서만 true */
+    @Value("${inventory.seed.demo-enabled:false}")
+    private boolean demoEnabled;
+
+    @Override
+    @Transactional(rollbackFor = Exception.class) // 어떤 예외든 롤백
+    public void run(ApplicationArguments args) throws IOException {
+        seedWarehouses();
+        seedItemSnapshots();
+        if (demoEnabled) {
+            seedStocksAndInitialMovements();
+        }
+    }
+
+    private void seedWarehouses() throws IOException {
+        List<String[]> rows = readCsv(warehouseFile, WAREHOUSE_HEADER);
+        rows.sort(Comparator.comparing((String[] c) -> !"HQ".equals(c[2])));   // HQ 먼저
+        List<Object[]> params = rows.stream()
+                .map(c -> new Object[] {c[0], c[1], c[2], blankToNull(c[3]), blankToNull(c[4]), Boolean.parseBoolean(c[5])})
+                .toList();
+        log.info("창고 시드: CSV {}건 중 신규 {}건", params.size(), insertedCount(jdbcTemplate.batchUpdate(INSERT_WAREHOUSE, params)));
+    }
+
+    private void seedItemSnapshots() throws IOException {
+        List<Object[]> params = readCsv(itemFile, ITEM_HEADER).stream()
+                .map(c -> new Object[] {c[0], c[1], c[2], c[3], Integer.parseInt(c[4]), Boolean.parseBoolean(c[6])})
+                .toList();
+        log.info("부품 사본 시드: CSV {}건 중 신규 {}건", params.size(), insertedCount(jdbcTemplate.batchUpdate(INSERT_SNAPSHOT, params)));
+    }
+
+    private void seedStocksAndInitialMovements() throws IOException {
+        int stockRows = count("SELECT count(*) FROM stock");
+        int seedMovements = count("SELECT count(*) FROM stock_movement WHERE source_type = 'SEED'");
+        if (stockRows > 0) {
+            log.info("재고 시드: 재고가 이미 {}행 있어 재고·초기 원장은 건너뜀", stockRows);
+            return;
+        }
+        if (seedMovements > 0) {
+            // 재고만 지워지고 초기 원장은 남은 상태: 다시 넣으면 기초 원장이 두 번 쌓여 합계가 깨진다
+            log.warn("재고 시드: 재고는 비었지만 초기 원장이 {}건 남아 있어 적재하지 않음(DB 상태 확인 필요)", seedMovements);
+            return;
+        }
+        List<String[]> rows = readCsv(stockFile, STOCK_HEADER);
+        List<Object[]> params = rows.stream()
+                .map(c -> new Object[] {c[0], Integer.parseInt(c[2]), Integer.parseInt(c[4]), blankToNull(c[5]), c[1]})
+                .toList();
+        int stocks = insertedCount(jdbcTemplate.batchUpdate(INSERT_STOCK, params));
+        if (stocks != rows.size()) {
+            throw new IllegalStateException("재고 시드: CSV " + rows.size() + "행 중 " + stocks + "행만 적재됨(없는 창고 코드 확인)");
+        }
+        int movements = jdbcTemplate.update(INSERT_INITIAL_MOVEMENTS);
+        log.info("재고 시드: 재고 {}행, 초기 원장 {}건 적재", stocks, movements);
+    }
+
+    /** 머리글을 확인하고 각 행을 칸 배열로 읽는다(시드 CSV에는 따옴표·쉼표가 든 값이 없다) */
+    private List<String[]> readCsv(Resource file, String expectedHeader) throws IOException {
+        int columns = expectedHeader.split(",").length;
+        List<String[]> rows = new ArrayList<>();
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(file.getInputStream(), StandardCharsets.UTF_8))) {
+            String header = reader.readLine();
+            if (header == null || !expectedHeader.equals(header.strip().replace("\uFEFF", ""))) {
+                throw new IllegalStateException(file.getFilename() + " 머리글이 예상과 다름: " + header);
+            }
+            String line;
+            int lineNo = 1;
+            while ((line = reader.readLine()) != null) {
+                lineNo++;
+                if (line.isBlank()) {
+                    continue;
+                }
+                String[] c = line.split(",", -1);
+                if (c.length != columns) {
+                    throw new IllegalStateException(file.getFilename() + " " + lineNo + "행 칸 수가 " + columns + "이 아님: " + line);
+                }
+                for (int i = 0; i < c.length; i++) {
+                    c[i] = c[i].strip();
+                }
+                rows.add(c);
+            }
+        }
+        return rows;
+    }
+
+    private int count(String sql) {
+        Integer value = jdbcTemplate.queryForObject(sql, Integer.class);
+        return (value == null) ? 0 : value;
+    }
+
+    private static int insertedCount(int[] counts) {
+        int inserted = 0;
+        for (int count : counts) {
+            inserted += Math.max(count, 0);
+        }
+        return inserted;
+    }
+
+    private static String blankToNull(String value) {
+        return value.isEmpty() ? null : value;
+    }
+}
