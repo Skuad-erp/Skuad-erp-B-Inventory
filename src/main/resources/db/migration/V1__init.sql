@@ -170,6 +170,8 @@ CREATE INDEX idx_mv_wh_time     ON stock_movement (warehouse_id, occurred_at DES
 CREATE INDEX idx_mv_sku_time    ON stock_movement (sku, occurred_at DESC);
 CREATE INDEX idx_mv_type_time   ON stock_movement (movement_type, occurred_at);
 CREATE INDEX idx_mv_source      ON stock_movement (source_type, source_no);
+-- 초기 재고 원장(SEED)은 (창고, 부품)당 한 건만: 시드가 다시 돌아도 기초 원장이 두 번 쌓이지 않게 DB가 막는다
+CREATE UNIQUE INDEX uk_mv_seed_once ON stock_movement (warehouse_id, sku) WHERE source_type = 'SEED';
 
 -- append-only 강제: UPDATE·DELETE 차단
 CREATE FUNCTION forbid_movement_change() RETURNS trigger AS $$
