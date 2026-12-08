@@ -1,0 +1,8 @@
+# 로컬 개발용. compose.yaml의 inventory-db(5434)에 붙는다.
+# 실행: SPRING_PROFILES_ACTIVE=dev ./gradlew bootRun  (IntelliJ는 Active profiles에 dev)
+# 주의: dev 프로필은 인증을 열어 둔다(SecurityConfig). 실제 JWT 검증은 별도 이슈에서 붙인다.
+spring:
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5434/inventory_db}
+    username: ${DB_USERNAME:inventory}
+    password: ${DB_PASSWORD:inventory}
