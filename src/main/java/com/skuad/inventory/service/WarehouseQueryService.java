@@ -4,6 +4,7 @@ import java.util.Locale;
 
 import com.skuad.inventory.domain.Warehouse;
 import com.skuad.inventory.domain.WarehouseErrorCode;
+import com.skuad.inventory.domain.WarehouseType;
 import com.skuad.inventory.dto.InternalWarehouseResponse;
 import com.skuad.inventory.dto.TenancyResponse;
 import com.skuad.inventory.global.error.BusinessException;
@@ -26,9 +27,13 @@ public class WarehouseQueryService {
                 .orElseThrow(() -> new BusinessException(WarehouseErrorCode.WAREHOUSE_NOT_FOUND));
         Warehouse supply = null;
         if (warehouse.getSupplyWarehouseCode() != null) {
-            // DB FK가 있으니 없을 수 없다. 그래도 없으면 데이터가 깨진 것이라 500으로 드러낸다
+            // DB FK는 코드가 있는지만 보장하고 유형은 보지 않는다. 담당 창고가 없거나 본사 창고가 아니면
+            // 데이터가 깨진 것이라 Sales에 틀린 판단 근거를 주지 않도록 500으로 드러낸다
             supply = warehouseRepository.findByCode(warehouse.getSupplyWarehouseCode())
-                    .orElseThrow(() -> new IllegalStateException("담당 창고가 없음: " + warehouse.getSupplyWarehouseCode()));
+                    // filter에서 본사 창고가 아니면 빈 Optional이 됨 -> orElseThrow로 이어짐(없을 때와 같은 예외로 처리됨)
+                    .filter(candidate -> candidate.getType() == WarehouseType.HQ)
+                    .orElseThrow(() -> new IllegalStateException(
+                            "담당 창고가 없거나 본사 창고가 아님: " + warehouse.getSupplyWarehouseCode()));
         }
         return InternalWarehouseResponse.of(warehouse, supply);
     }
