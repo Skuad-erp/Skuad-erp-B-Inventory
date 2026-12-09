@@ -1,13 +1,12 @@
 package com.skuad.inventory.service;
 
-import java.util.Locale;
-
 import com.skuad.inventory.domain.Warehouse;
 import com.skuad.inventory.domain.WarehouseErrorCode;
 import com.skuad.inventory.domain.WarehouseType;
 import com.skuad.inventory.dto.InternalWarehouseResponse;
 import com.skuad.inventory.dto.TenancyResponse;
 import com.skuad.inventory.global.error.BusinessException;
+import com.skuad.inventory.global.util.CodeNormalizer;
 import com.skuad.inventory.repository.WarehouseRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -23,7 +22,7 @@ public class WarehouseQueryService {
 
     /** IV-API-04: 없으면 404 WAREHOUSE_NOT_FOUND. 지점이면 담당 본사 창고의 이름·활성 여부까지 */
     public InternalWarehouseResponse getWarehouse(String warehouseCode) {
-        Warehouse warehouse = warehouseRepository.findByCode(normalize(warehouseCode))
+        Warehouse warehouse = warehouseRepository.findByCode(CodeNormalizer.normalize(warehouseCode))
                 .orElseThrow(() -> new BusinessException(WarehouseErrorCode.WAREHOUSE_NOT_FOUND));
         Warehouse supply = null;
         if (warehouse.getSupplyWarehouseCode() != null) {
@@ -43,7 +42,7 @@ public class WarehouseQueryService {
      * 없는 코드와 본사 창고 코드(WH-HQ-*)는 소속이 아니므로 404 TENANCY_NOT_FOUND
      */
     public TenancyResponse getTenancy(String tenancyCode) {
-        String code = normalize(tenancyCode);
+        String code = CodeNormalizer.normalize(tenancyCode);
         if (TenancyResponse.HQ_CODE.equals(code)) {
             return TenancyResponse.headquarters();
         }
@@ -51,9 +50,5 @@ public class WarehouseQueryService {
                 .filter(Warehouse::isBranch)
                 .map(TenancyResponse::branch)
                 .orElseThrow(() -> new BusinessException(WarehouseErrorCode.TENANCY_NOT_FOUND));
-    }
-
-    private static String normalize(String code) {
-        return code.strip().toUpperCase(Locale.ROOT);
     }
 }
