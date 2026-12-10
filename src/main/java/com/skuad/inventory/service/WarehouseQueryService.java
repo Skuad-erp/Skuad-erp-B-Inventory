@@ -66,7 +66,8 @@ public class WarehouseQueryService {
      */
     public WarehouseSearchResponse searchBranches(String keyword) {
         String trimmed = (keyword == null) ? "" : keyword.strip();
-        if (trimmed.isEmpty() || trimmed.length() > MAX_KEYWORD_LENGTH) {
+        // 글자 수는 코드 포인트로 센다: length()는 UTF-16 단위라 이모지·확장 한자 같은 보충 문자를 2글자로 셈
+        if (trimmed.isEmpty() || trimmed.codePointCount(0, trimmed.length()) > MAX_KEYWORD_LENGTH) {
             throw new BusinessException(CommonErrorCode.VALIDATION_ERROR,
                     Map.of("keyword", "앞뒤 공백을 뺀 1~" + MAX_KEYWORD_LENGTH + "자여야 합니다."));
         }

@@ -84,13 +84,13 @@ public class SecurityConfig {
     /**
      * 테스트도 같은 검사를 쓰도록 분리 (테스트는 JWKS 주소 대신 테스트용 공개키로 디코더를 만든다).
      * 클레임 변환은 User/Auth 가이드와 같게: sub는 원래 자료형 그대로 두고(문자열이 아니면 sub = client_id 검사에서 걸림),
-     * iat가 없으면 Spring이 exp로 채워 넣지 않게 지운다(iat 필수 검사가 실제로 동작하도록)
+     * iat가 없거나 null이면 Spring이 exp로 채워 넣지 않게 지운다(iat 필수 검사가 실제로 동작하도록)
      */
     public static NimbusJwtDecoder withServiceTokenValidation(NimbusJwtDecoder decoder, String issuer) {
         MappedJwtClaimSetConverter converter = MappedJwtClaimSetConverter.withDefaults(Map.of("sub", value -> value));
         decoder.setClaimSetConverter(claims -> {
             Map<String, Object> converted = converter.convert(claims);
-            if (!claims.containsKey("iat")) {
+            if (claims.get("iat") == null) {   // 키가 없을 때와 "iat": null 둘 다
                 converted.remove("iat");
             }
             return converted;

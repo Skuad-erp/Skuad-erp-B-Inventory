@@ -187,6 +187,9 @@ class InternalWarehouseControllerTest {
         search("   ").andExpect(status().isBadRequest()).andExpect(jsonPath("$.error.details.keyword").exists());
         search("가".repeat(51)).andExpect(status().isBadRequest()).andExpect(jsonPath("$.error.details.keyword").exists());
         search("가".repeat(50)).andExpect(status().isOk());
+        // 보충 문자(UTF-16 2단위)도 한 글자로 센다: 50자는 통과, 51자는 400
+        search("😀".repeat(50)).andExpect(status().isOk());
+        search("😀".repeat(51)).andExpect(status().isBadRequest()).andExpect(jsonPath("$.error.details.keyword").exists());
     }
 
     private ResultActions search(String keyword) throws Exception {

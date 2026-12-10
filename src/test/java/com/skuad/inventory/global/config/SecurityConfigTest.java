@@ -14,6 +14,11 @@ import java.util.UUID;
 import java.util.function.Consumer;
 
 import com.nimbusds.jose.JOSEException;
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.JWSHeader;
+import com.nimbusds.jose.JWSObject;
+import com.nimbusds.jose.Payload;
+import com.nimbusds.jose.crypto.RSASSASigner;
 import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
@@ -110,6 +115,22 @@ class SecurityConfigTest {
     }
 
     @Test
+    void 발급_시각이_null인_토큰은_401이고_숫자면_통과한다() throws Exception {
+        // JwtClaimsSet은 null 클레임을 못 만들어서 JSON 본문을 직접 서명한다. aud는 User/Auth 규격대로 문자열 하나
+        long now = Instant.now().getEpochSecond();
+        String body = """
+                {"iss": "%s", "sub": "sales", "client_id": "sales", "aud": "inventory", "scope": ["inventory"],
+                 "iat": %s, "exp": %d}""";
+        mockMvc.perform(get("/internal/inventory/warehouses/search").param("keyword", "강남")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + signRaw(body.formatted(ISSUER, now, now + 300))))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/internal/inventory/warehouses/search").param("keyword", "강남")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + signRaw(body.formatted(ISSUER, "null", now + 300))))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.error.code").value("AUTH_SERVICE_TOKEN_INVALID"));
+    }
+
+    @Test
     void 사용자_토큰이나_sub와_client_id가_다른_토큰은_401() throws Exception {
         // 사용자 Access 토큰: client_id 없이 사번·역할·세션
         JwtClaimsSet.Builder user = JwtClaimsSet.builder().issuer(ISSUER).subject("HQ001")
@@ -192,6 +213,13 @@ class SecurityConfigTest {
         NimbusJwtEncoder encoder = new NimbusJwtEncoder(new ImmutableJWKSet<>(new JWKSet(key)));
         JwsHeader header = JwsHeader.with(SignatureAlgorithm.RS256).keyId(key.getKeyID()).build();
         return encoder.encode(JwtEncoderParameters.from(header, claims.build())).getTokenValue();
+    }
+
+    private static String signRaw(String payloadJson) throws JOSEException {
+        JWSObject jws = new JWSObject(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(KEY.getKeyID()).build(),
+                new Payload(payloadJson));
+        jws.sign(new RSASSASigner(KEY));
+        return jws.serialize();
     }
 
     private ResultActions call(org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder request,
