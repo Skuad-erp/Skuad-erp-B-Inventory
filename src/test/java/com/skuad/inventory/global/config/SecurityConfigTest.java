@@ -96,6 +96,17 @@ class SecurityConfigTest {
         expectInvalid(token("sales", claims -> { }), OTHER_KEY);
         expectInvalid(token("sales", claims -> claims.issuer("http://user-auth:8080/")), KEY);   // iss는 끝 / 까지 정확히 일치
         expectInvalid(token("sales", claims -> claims.audience(List.of("item"))), KEY);
+        expectInvalid(token("sales", claims -> claims.audience(List.of("inventory", "item"))), KEY);   // 대상은 하나만
+        expectInvalid(token("sales", claims -> claims.claim("scope", List.of("item"))), KEY);
+    }
+
+    @Test
+    void 발급_시각이_없는_토큰은_401() throws Exception {
+        Instant now = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+        JwtClaimsSet.Builder noIat = JwtClaimsSet.builder().issuer(ISSUER).expiresAt(now.plus(5, ChronoUnit.MINUTES))
+                .subject("sales").claim("client_id", "sales")
+                .audience(List.of("inventory")).claim("scope", List.of("inventory"));
+        expectInvalid(noIat, KEY);
     }
 
     @Test
