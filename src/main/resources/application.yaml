@@ -32,6 +32,10 @@ management:
         include: health
 
 inventory:
+  # 서비스 JWT 검증 (dev 프로필 제외). 기본값은 Compose 내부 주소, 공통 EC2 등 다른 환경은 환경변수로 바꾼다
+  auth:
+    issuer-uri: ${AUTH_ISSUER_URI:http://user-auth:8080}   # 토큰 iss와 정확히 일치(끝에 / 없음)
+    jwks-uri: ${AUTH_JWKS_URI:http://user-auth:8080/oauth2/jwks}
   seed:
     # 창고 85·부품 사본 42는 모든 프로파일에서 적재 (ERD §7). 이미 있는 코드·SKU는 건너뜀
     enabled: true
