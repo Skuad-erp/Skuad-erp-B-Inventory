@@ -1,5 +1,8 @@
 package com.skuad.inventory.controller;
 
+import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -17,7 +20,7 @@ import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 
-/** IV-API-04 창고 조회 · IV-API-05 소속 확인: 07 게시본 기준, 시드 창고 85개로 확인 */
+/** IV-API-04 창고 조회 · IV-API-05 소속 확인 · IV-API-07 지점명 검색: 07 게시본 기준, 시드 창고 85개로 확인 */
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("dev")
@@ -136,6 +139,58 @@ class InternalWarehouseControllerTest {
         tenancy("WH-BR-999")
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.error.code").value("TENANCY_NOT_FOUND"));
+    }
+
+    // ===== IV-API-07 지점명 검색 =====
+
+    @Test
+    void 지점명에_검색어가_들어간_지점_코드를_돌려준다() throws Exception {
+        search("  강남 ")   // 앞뒤 공백은 지우고 찾는다
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.warehouseCodes", hasSize(1)))
+                .andExpect(jsonPath("$.data.warehouseCodes[0]").value("WH-BR-001"));
+    }
+
+    @Test
+    void 본사_창고는_빼고_지점만_코드_오름차순으로_돌려준다() throws Exception {
+        // "부산 창고"(WH-HQ-002)는 본사 창고라 빠지고, 부산 지점 7곳만
+        search("부산")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.warehouseCodes", hasSize(7)))
+                .andExpect(jsonPath("$.data.warehouseCodes[0]").value("WH-BR-038"))
+                .andExpect(jsonPath("$.data.warehouseCodes[6]").value("WH-BR-044"))
+                .andExpect(jsonPath("$.data.warehouseCodes", not(hasItem("WH-HQ-002"))));
+    }
+
+    @Test
+    void 비활성_지점도_검색된다() throws Exception {
+        search("중랑")   // WH-BR-016은 비활성(폐점한 지점의 과거 발주도 찾아야 함)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.warehouseCodes[0]").value("WH-BR-016"));
+    }
+
+    @Test
+    void 퍼센트와_밑줄은_글자_그대로_찾고_없으면_빈_배열이다() throws Exception {
+        // 이스케이프하지 않으면 "%"·"_"가 모든 지점과 일치한다
+        search("%").andExpect(status().isOk()).andExpect(jsonPath("$.data.warehouseCodes", hasSize(0)));
+        search("_").andExpect(status().isOk()).andExpect(jsonPath("$.data.warehouseCodes", hasSize(0)));
+        search("없는지점").andExpect(status().isOk()).andExpect(jsonPath("$.data.warehouseCodes", hasSize(0)));
+    }
+
+    @Test
+    void 검색어가_없거나_공백뿐이거나_50자를_넘으면_400_VALIDATION_ERROR() throws Exception {
+        mockMvc.perform(get("/internal/inventory/warehouses/search"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.error.details.keyword").exists());
+        search("   ").andExpect(status().isBadRequest()).andExpect(jsonPath("$.error.details.keyword").exists());
+        search("가".repeat(51)).andExpect(status().isBadRequest()).andExpect(jsonPath("$.error.details.keyword").exists());
+        search("가".repeat(50)).andExpect(status().isOk());
+    }
+
+    private ResultActions search(String keyword) throws Exception {
+        return mockMvc.perform(get("/internal/inventory/warehouses/search").param("keyword", keyword));
     }
 
     private ResultActions warehouse(String code) throws Exception {

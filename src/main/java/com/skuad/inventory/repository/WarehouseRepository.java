@@ -1,8 +1,10 @@
 package com.skuad.inventory.repository;
 
+import java.util.List;
 import java.util.Optional;
 
 import com.skuad.inventory.domain.Warehouse;
+import com.skuad.inventory.domain.WarehouseType;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
@@ -20,4 +22,14 @@ public interface WarehouseRepository extends JpaRepository<Warehouse, Long> {
     @Lock(LockModeType.PESSIMISTIC_READ)
     @Query("select w from Warehouse w where w.code = :code")
     Optional<Warehouse> findByCodeForShare(@Param("code") String code);
+
+    /**
+     * IV-API-07: 이름에 패턴이 들어가는 창고 코드(활성·비활성 모두). 영문 대소문자는 구분하지 않는다.
+     * 패턴의 %·_는 서비스에서 \로 이스케이프해서 넘긴다(글자 그대로 검색).
+     */
+    @Query("""
+            select w.code from Warehouse w
+            where w.type = :type and lower(w.name) like lower(:pattern) escape '\\'
+            order by w.code""")
+    List<String> findCodesByTypeAndNameLike(@Param("type") WarehouseType type, @Param("pattern") String pattern);
 }
