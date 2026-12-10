@@ -40,7 +40,7 @@ public record StockChangeRequest(
 
         @NotNull(message = "필수 값입니다.")
         @Size(min = 1, max = 100, message = "1~100줄까지 보낼 수 있습니다.")
-        List<@Valid Line> lines
+        List<@NotNull(message = "null인 라인은 보낼 수 없습니다.") @Valid Line> lines
 ) {
 
     /** 실행자: 검증된 사용자 JWT의 사번(sub)·이름(name) */

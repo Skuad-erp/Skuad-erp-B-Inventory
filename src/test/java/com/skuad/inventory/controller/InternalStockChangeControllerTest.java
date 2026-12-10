@@ -261,6 +261,30 @@ class InternalStockChangeControllerTest {
     }
 
     @Test
+    void null인_라인은_400_VALIDATION_ERROR() throws Exception {
+        change("""
+                {"changeType": "PO_RECEIVE", "orderNo": "PO-2026-0004", "warehouseCode": "WH-HQ-001",
+                 "businessDate": "2026-12-15", "actor": {"employeeNumber": "HQ002", "name": "박철수"},
+                 "lines": [null]}""")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.error.details['lines[0]']").exists());
+    }
+
+    @Test
+    void 더한_현재고가_최대치를_넘으면_400이고_앞_라인도_반영하지_않는다() throws Exception {
+        // 릴레이 0 + 100은 정상, 점화코일 28 + 2147483647은 int 범위 초과 → 주문 전체 거부
+        change("""
+                {"changeType": "PO_RECEIVE", "orderNo": "PO-2026-0004", "warehouseCode": "WH-HQ-001",
+                 "businessDate": "2026-12-15", "actor": {"employeeNumber": "HQ002", "name": "박철수"},
+                 "lines": [{"lineNo": 1, "sku": "RLY-12V-30A-01", "quantity": 100},
+                           {"lineNo": 2, "sku": "IGN-COIL-V6-01", "quantity": 2147483647}]}""")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.error.details.lines").exists());
+    }
+
+    @Test
     void 여러_번_바꿔도_원장_합계는_현재고와_같다() throws Exception {
         change("""
                 {"changeType": "PO_RECEIVE", "orderNo": "PO-2026-0004", "warehouseCode": "WH-HQ-001",

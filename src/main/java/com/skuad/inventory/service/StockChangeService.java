@@ -97,7 +97,8 @@ public class StockChangeService {
                 command.actorEmployeeNo(), command.actorName()));
 
         List<Command.Line> moving = command.lines().stream().filter(line -> line.quantity() > 0).toList();
-        Set<String> movingSkus = moving.stream().map(Command.Line::sku).collect(Collectors.toSet());
+        // 삽입도 SKU 오름차순으로: 동시 요청이 같은 순서로 키를 잡아야 교착이 생기지 않는다(findForUpdate와 같은 순서)
+        Set<String> movingSkus = moving.stream().map(Command.Line::sku).collect(Collectors.toCollection(TreeSet::new));
         if (!type.isDeduction()) {
             movingSkus.forEach(sku -> stockRepository.insertIfAbsent(target.getId(), sku));
         }
@@ -116,13 +117,23 @@ public class StockChangeService {
                 continue;
             }
             Stock stock = stocks.get(line.sku());
-            int after = type.isDeduction() ? stock.decrease(line.quantity()) : stock.increase(line.quantity());
+            int after = type.isDeduction() ? stock.decrease(line.quantity()) : increaseWithinLimit(stock, line);
             int delta = type.isDeduction() ? -line.quantity() : line.quantity();
             change.addLine(line.lineNo(), line.sku(), line.quantity(), after);
             movements.add(StockMovement.ofStockChange(change, target.getId(), line.sku(), delta, after));
         }
         stockMovementRepository.saveAll(movements);
         return StockChangeResponse.of(change, false);
+    }
+
+    /** 더한 결과가 현재고 최대치(int)를 넘으면 400. 예외가 트랜잭션 밖으로 나가므로 앞 라인 변경도 함께 롤백된다 */
+    private static int increaseWithinLimit(Stock stock, Command.Line line) {
+        try {
+            return stock.increase(line.quantity());
+        } catch (ArithmeticException e) {
+            throw new BusinessException(CommonErrorCode.VALIDATION_ERROR,
+                    Map.of("lines", "lineNo " + line.lineNo() + ": 처리 후 현재고가 최대치(" + Integer.MAX_VALUE + ")를 넘습니다."));
+        }
     }
 
     /** 같은 키의 재요청: 내용이 같으면 처음 결과 그대로, 다르면 422(처음 요청은 이미 반영된 상태) */

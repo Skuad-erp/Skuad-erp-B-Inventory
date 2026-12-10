@@ -60,9 +60,9 @@ public class Stock {
     @Column(nullable = false)
     private Instant updatedAt;
 
-    /** 입고·도착으로 현재고를 늘린다. 반환값은 처리 후 현재고 */
+    /** 입고·도착으로 현재고를 늘린다. 반환값은 처리 후 현재고. int 범위를 넘으면 ArithmeticException */
     public int increase(int quantity) {
-        currentQuantity += quantity;
+        currentQuantity = Math.addExact(currentQuantity, quantity);
         return currentQuantity;
     }
 
