@@ -60,6 +60,18 @@ public class Stock {
     @Column(nullable = false)
     private Instant updatedAt;
 
+    /** 입고·도착으로 현재고를 늘린다. 반환값은 처리 후 현재고. int 범위를 넘으면 ArithmeticException */
+    public int increase(int quantity) {
+        currentQuantity = Math.addExact(currentQuantity, quantity);
+        return currentQuantity;
+    }
+
+    /** 출고로 현재고를 줄인다. 부족 여부는 호출 전에 확인한다(DB 제약 ck_stock_current가 음수를 한 번 더 막음) */
+    public int decrease(int quantity) {
+        currentQuantity -= quantity;
+        return currentQuantity;
+    }
+
     /** 적용 안전재고: 창고별 값이 있으면 그 값, 없으면 부품 기본값 */
     public int appliedSafetyStock(int itemDefaultSafetyStock) {
         return (safetyStock != null) ? safetyStock : itemDefaultSafetyStock;

@@ -4,9 +4,31 @@ import java.util.Collection;
 import java.util.List;
 
 import com.skuad.inventory.domain.Stock;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 public interface StockRepository extends JpaRepository<Stock, Long> {
 
     List<Stock> findByWarehouseIdAndSkuIn(Long warehouseId, Collection<String> skus);
+
+    /**
+     * 재고 변경용: 행을 SKU 오름차순으로 잠근다(SELECT ... FOR UPDATE).
+     * 모든 요청이 같은 순서로 잠그므로 두 요청이 서로의 잠금을 기다리는 데드락이 생기지 않는다(FR-IF-01).
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select s from Stock s where s.warehouseId = :warehouseId and s.sku in :skus order by s.sku") // 데드락 방지
+    List<Stock> findForUpdate(@Param("warehouseId") Long warehouseId, @Param("skus") Collection<String> skus);
+
+    /**
+     * 가산할 재고 행이 없으면 현재고 0으로 만든다(창고별 안전재고는 비움 → 부품 기본값, D-21).
+     * 같은 행을 동시에 만들려는 요청이 있어도 ON CONFLICT DO NOTHING이라 한쪽만 만들고 오류가 나지 않는다.
+     */
+    @Modifying // 조회가 아닌 INSERT, UPDATE를 하는 쿼리
+    @Query(value = "INSERT INTO stock (warehouse_id, sku) VALUES (:warehouseId, :sku) ON CONFLICT (warehouse_id, sku) DO NOTHING",
+            nativeQuery = true)
+    int insertIfAbsent(@Param("warehouseId") Long warehouseId, @Param("sku") String sku);
 }
