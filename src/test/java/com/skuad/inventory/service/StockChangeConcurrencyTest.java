@@ -146,9 +146,13 @@ class StockChangeConcurrencyTest {
         }
     }
 
+    /**
+     * 방해꾼 스레드가 release 신호를 기다린다. 앞의 확인 두 번(waitUntil 각 최대 5초)보다 충분히 길게 잡아,
+     * 확인이 끝나기 전에 행 잠금이 저절로 풀리지 않게 한다. 테스트가 실패해도 finally의 release와 shutdownNow로 풀린다
+     */
     private static void await(CountDownLatch latch) {
         try {
-            latch.await(10, TimeUnit.SECONDS);
+            latch.await(30, TimeUnit.SECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
