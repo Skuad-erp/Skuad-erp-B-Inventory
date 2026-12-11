@@ -33,6 +33,7 @@ import com.skuad.inventory.global.error.BusinessException;
 import com.skuad.inventory.global.error.CommonErrorCode;
 import com.skuad.inventory.global.util.CodeNormalizer;
 import com.skuad.inventory.repository.ItemSnapshotRepository;
+import com.skuad.inventory.repository.StockChangeKeyLock;
 import com.skuad.inventory.repository.StockChangeRepository;
 import com.skuad.inventory.repository.StockMovementRepository;
 import com.skuad.inventory.repository.StockRepository;
@@ -54,6 +55,7 @@ public class StockChangeService {
     private static final String DUPLICATE_KEY_CONSTRAINT = "uk_stock_change_order";
 
     private final TransactionTemplate transactionTemplate;
+    private final StockChangeKeyLock keyLock;
     private final StockChangeRepository stockChangeRepository;
     private final WarehouseRepository warehouseRepository;
     private final ItemSnapshotRepository itemSnapshotRepository;
@@ -74,8 +76,9 @@ public class StockChangeService {
                             .orElseThrow(() -> e)));
         }
     }
-
     private StockChangeResponse applyOrReplay(Command command) {
+        // 같은 키 단독 잠금: 같은 키의 변경은 한 줄로 서고, 결과 조회(IV-API-02)는 이 처리가 끝날 때까지 기다린다
+        keyLock.lock(command.orderNo(), command.changeType());
         Optional<StockChange> existing = stockChangeRepository.findByOrderNoAndChangeType(command.orderNo(), command.changeType());
         if (existing.isPresent()) {
             return replay(command, existing.get());
