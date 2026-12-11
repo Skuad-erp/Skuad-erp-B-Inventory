@@ -236,6 +236,13 @@ class InternalStockChangeControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"))
                 .andExpect(jsonPath("$.error.details.orderNo").exists());
+        // 주문번호에 '/' 같은 글자: 결과 조회 경로로 찾을 수 없으므로 처음부터 거부
+        change("""
+                {"changeType": "PO_RECEIVE", "orderNo": "PO-2026/A", "warehouseCode": "WH-HQ-001",
+                 "businessDate": "2026-12-15", "actor": {"employeeNumber": "HQ002", "name": "박철수"},
+                 "lines": [{"lineNo": 1, "sku": "RLY-12V-30A-01", "quantity": 1}]}""")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.details.orderNo").value("영문 대문자·숫자·하이픈 1~40자여야 합니다."));
         // 출고에 수령 지점 없음 + 수량 0
         change("""
                 {"changeType": "SO_SHIP", "orderNo": "SO-2026-0001", "warehouseCode": "WH-HQ-001",
