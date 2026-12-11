@@ -11,6 +11,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 
 import com.skuad.inventory.TestcontainersConfiguration;
 import com.skuad.inventory.domain.StockChangeType;
@@ -98,10 +99,12 @@ class StockChangeConcurrencyTest {
 
             Future<StockChangeResponse> shipping = pool.submit(() ->
                     stockChangeService.change(ship("SO-2026-0903", "WH-HQ-003", "WH-BR-053", "ENG-OIL-5W30-1L", 1)));
-            Thread.sleep(500);   // 재고 변경이 키 잠금을 잡고 재고 행 잠금에서 기다리는 중
+            // 고정 시간 대신 DB 잠금 표(pg_locks)를 보고 확인한다: 재고 변경이 키 단독 잠금을 잡았나
+            waitUntil(() -> advisoryLocks("ExclusiveLock", true) == 1, "재고 변경이 키 잠금을 잡지 못함");
             Future<StockChangeResultResponse> checking = pool.submit(() ->
                     stockChangeResultService.getResult("SO-2026-0903", StockChangeType.SO_SHIP));
-            Thread.sleep(500);
+            // 결과 조회가 공유 잠금을 "기다리는 중"(granted = false)인가
+            waitUntil(() -> advisoryLocks("ShareLock", false) == 1, "결과 조회가 키 잠금을 기다리지 않음");
             assertThat(checking.isDone()).as("처리 중에는 결과 조회가 기다려야 한다").isFalse();
 
             release.countDown();   // 재고 행을 놓아 준다 → 재고 변경 커밋 → 결과 조회가 이어서 답한다
@@ -123,6 +126,24 @@ class StockChangeConcurrencyTest {
                 .isEqualTo(StockErrorCode.STOCK_INSUFFICIENT.code());
         assertThat(stockChangeResultService.getResult("SO-2026-0904", StockChangeType.SO_SHIP).status())
                 .isEqualTo(StockChangeResultResponse.Status.NOT_APPLIED);
+    }
+
+    /** pg_locks에서 advisory 잠금 수: mode = ExclusiveLock(단독)·ShareLock(공유), granted = 잡았나(true)·기다리나(false) */
+    private int advisoryLocks(String mode, boolean granted) {
+        return jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND mode = ? AND granted = ?",
+                Integer.class, mode, granted);
+    }
+
+    /** 조건이 참이 될 때까지 최대 5초 동안 50ms마다 다시 본다 */
+    private static void waitUntil(BooleanSupplier condition, String failMessage) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (!condition.getAsBoolean()) {
+            if (System.nanoTime() > deadline) {
+                throw new AssertionError(failMessage);
+            }
+            Thread.sleep(50);
+        }
     }
 
     private static void await(CountDownLatch latch) {
