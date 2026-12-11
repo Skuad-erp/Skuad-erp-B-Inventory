@@ -121,7 +121,7 @@ class StockChangeConcurrencyTest {
 
     @Test
     void 재고_부족으로_거부된_주문은_결과_조회에서_NOT_APPLIED() {
-        // 409면 키 저장까지 함께 롤백된다 → 호출자는 "반영 안 됨"을 확정하고 취소·재시도 규칙을 적용할 수 있다
+        // 409면 키 저장까지 함께 롤백된다 → 조회 시점에는 NOT_APPLIED (최종 판단은 07 게시본 복구 규칙: 취소 전 같은 본문 재전송)
         assertThat(outcome(ship("SO-2026-0904", "WH-HQ-002", "WH-BR-038", "BRK-PAD-FR-001", 100)))
                 .isEqualTo(StockErrorCode.STOCK_INSUFFICIENT.code());
         assertThat(stockChangeResultService.getResult("SO-2026-0904", StockChangeType.SO_SHIP).status())
