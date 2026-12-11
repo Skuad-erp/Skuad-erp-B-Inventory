@@ -188,6 +188,18 @@ class SecurityConfigTest {
     }
 
     @Test
+    void 재고_변경_결과_조회도_처리_종류별_호출자만_부를_수_있다() throws Exception {
+        call(get("/internal/inventory/stock-changes/SO-2026-0999/SO_SHIP"), "sales")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("NOT_APPLIED"));
+        call(get("/internal/inventory/stock-changes/PO-2026-0999/PO_RECEIVE"), "procurement")
+                .andExpect(status().isOk());
+        expectDenied(call(get("/internal/inventory/stock-changes/SO-2026-0999/SO_SHIP"), "procurement"))
+                .andExpect(jsonPath("$.error.details.allowedCaller").value("sales"));
+        expectDenied(call(get("/internal/inventory/stock-changes/PO-2026-0999/PO_RECEIVE"), "item"));
+    }
+
+    @Test
     void 내부_API_밖의_경로는_막힌다() throws Exception {
         mockMvc.perform(get("/api/warehouses"))
                 .andExpect(status().isUnauthorized())
