@@ -61,6 +61,7 @@ public class SecurityConfig {
                         .requestMatchers(healthCheck()).permitAll()
                         // IV-API-01: 처리 종류별 호출자(PO_RECEIVE=procurement, SO_*=sales)는 Controller에서 한 번 더 본다
                         .requestMatchers(HttpMethod.POST, "/internal/inventory/stock-changes").access(allow("procurement", "sales"))
+                        .requestMatchers(HttpMethod.GET, "/internal/inventory/stock-changes/*/*").access(allow("procurement", "sales"))   // IV-API-02 (처리 종류별 호출자는 Controller)
                         .requestMatchers(HttpMethod.POST, "/internal/inventory/stocks/availability").access(allow("sales"))             // IV-API-03
                         .requestMatchers(HttpMethod.GET, "/internal/inventory/warehouses/search").access(allow("sales"))                // IV-API-07 (아래 {code}보다 먼저)
                         .requestMatchers(HttpMethod.GET, "/internal/inventory/warehouses/*").access(allow("procurement", "sales"))      // IV-API-04

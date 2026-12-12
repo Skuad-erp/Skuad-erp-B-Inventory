@@ -13,6 +13,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import com.skuad.inventory.domain.ItemErrorCode;
@@ -33,6 +34,7 @@ import com.skuad.inventory.global.error.BusinessException;
 import com.skuad.inventory.global.error.CommonErrorCode;
 import com.skuad.inventory.global.util.CodeNormalizer;
 import com.skuad.inventory.repository.ItemSnapshotRepository;
+import com.skuad.inventory.repository.StockChangeKeyLock;
 import com.skuad.inventory.repository.StockChangeRepository;
 import com.skuad.inventory.repository.StockMovementRepository;
 import com.skuad.inventory.repository.StockRepository;
@@ -53,7 +55,11 @@ public class StockChangeService {
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
     private static final String DUPLICATE_KEY_CONSTRAINT = "uk_stock_change_order";
 
+    /** 주문번호 형식(PO-2026-0001 등). Procurement·Sales 채번 형식("PO-%04d-%04d")을 모두 받는다 */
+    private static final Pattern ORDER_NO = Pattern.compile("^[A-Z0-9-]{1,40}$");
+
     private final TransactionTemplate transactionTemplate;
+    private final StockChangeKeyLock keyLock;
     private final StockChangeRepository stockChangeRepository;
     private final WarehouseRepository warehouseRepository;
     private final ItemSnapshotRepository itemSnapshotRepository;
@@ -74,8 +80,9 @@ public class StockChangeService {
                             .orElseThrow(() -> e)));
         }
     }
-
     private StockChangeResponse applyOrReplay(Command command) {
+        // 같은 키 단독 잠금: 같은 키의 변경은 한 줄로 서고, 결과 조회(IV-API-02)는 이 처리가 끝날 때까지 기다린다
+        keyLock.lock(command.orderNo(), command.changeType());
         Optional<StockChange> existing = stockChangeRepository.findByOrderNoAndChangeType(command.orderNo(), command.changeType());
         if (existing.isPresent()) {
             return replay(command, existing.get());
@@ -213,7 +220,10 @@ public class StockChangeService {
                     ? null : CodeNormalizer.normalize(request.destinationWarehouseCode());
             Map<String, String> errors = new LinkedHashMap<>();
 
-            if (!orderNo.startsWith(type.orderNoPrefix())) {
+            // 영문 대문자·숫자·하이픈만: 결과 조회(IV-API-02)는 주문번호를 경로 한 칸으로 받아서 '/' 같은 글자가 있으면 조회할 수 없다
+            if (!ORDER_NO.matcher(orderNo).matches()) {
+                errors.put("orderNo", "영문 대문자·숫자·하이픈 1~40자여야 합니다.");
+            } else if (!orderNo.startsWith(type.orderNoPrefix())) {
                 errors.put("orderNo", type + "의 주문번호는 " + type.orderNoPrefix() + "로 시작해야 합니다.");
             }
             if (type == StockChangeType.SO_SHIP && destination == null) {

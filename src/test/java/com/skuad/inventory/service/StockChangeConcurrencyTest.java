@@ -10,16 +10,21 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 
 import com.skuad.inventory.TestcontainersConfiguration;
+import com.skuad.inventory.domain.StockChangeType;
 import com.skuad.inventory.domain.StockErrorCode;
 import com.skuad.inventory.dto.StockChangeRequest;
 import com.skuad.inventory.dto.StockChangeResponse;
+import com.skuad.inventory.dto.StockChangeResultResponse;
 import com.skuad.inventory.global.error.BusinessException;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
@@ -40,7 +45,13 @@ class StockChangeConcurrencyTest {
     StockChangeService stockChangeService;
 
     @Autowired
+    StockChangeResultService stockChangeResultService;
+
+    @Autowired
     JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    TransactionTemplate transactionTemplate;
 
     @Test
     void 같은_키를_동시에_8번_보내도_재고는_한_번만_바뀌고_나머지는_처음_결과를_받는다() throws Exception {
@@ -67,6 +78,84 @@ class StockChangeConcurrencyTest {
                 SELECT count(*) FROM stock s
                 WHERE s.current_qty <> COALESCE((SELECT sum(m.delta) FROM stock_movement m
                                                  WHERE m.warehouse_id = s.warehouse_id AND m.sku = s.sku), 0)""")).isZero();
+    }
+
+    @Test
+    void 처리_중인_주문을_결과_조회하면_끝날_때까지_기다렸다가_APPLIED를_받는다() throws Exception {
+        // 출고할 재고 행을 다른 트랜잭션이 잡고 있게 해서, 재고 변경이 "키는 저장했지만 아직 커밋 전"인 상태에 머물게 한다
+        ExecutorService pool = Executors.newFixedThreadPool(3);
+        CountDownLatch rowLocked = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        try {
+            Future<?> blocker = pool.submit(() -> transactionTemplate.execute(status -> {
+                jdbcTemplate.query("""
+                        SELECT s.current_qty FROM stock s JOIN warehouse w ON w.id = s.warehouse_id
+                        WHERE w.code = 'WH-HQ-003' AND s.sku = 'ENG-OIL-5W30-1L' FOR UPDATE""", rs -> null);
+                rowLocked.countDown();
+                await(release);
+                return null;
+            }));
+            assertThat(rowLocked.await(5, TimeUnit.SECONDS)).isTrue();
+
+            Future<StockChangeResponse> shipping = pool.submit(() ->
+                    stockChangeService.change(ship("SO-2026-0903", "WH-HQ-003", "WH-BR-053", "ENG-OIL-5W30-1L", 1)));
+            // 고정 시간 대신 DB 잠금 표(pg_locks)를 보고 확인한다: 재고 변경이 키 단독 잠금을 잡았나
+            waitUntil(() -> advisoryLocks("ExclusiveLock", true) == 1, "재고 변경이 키 잠금을 잡지 못함");
+            Future<StockChangeResultResponse> checking = pool.submit(() ->
+                    stockChangeResultService.getResult("SO-2026-0903", StockChangeType.SO_SHIP));
+            // 결과 조회가 공유 잠금을 "기다리는 중"(granted = false)인가
+            waitUntil(() -> advisoryLocks("ShareLock", false) == 1, "결과 조회가 키 잠금을 기다리지 않음");
+            assertThat(checking.isDone()).as("처리 중에는 결과 조회가 기다려야 한다").isFalse();
+
+            release.countDown();   // 재고 행을 놓아 준다 → 재고 변경 커밋 → 결과 조회가 이어서 답한다
+            blocker.get(5, TimeUnit.SECONDS);
+            assertThat(shipping.get(5, TimeUnit.SECONDS).replayed()).isFalse();
+            StockChangeResultResponse result = checking.get(5, TimeUnit.SECONDS);
+            assertThat(result.status()).isEqualTo(StockChangeResultResponse.Status.APPLIED);
+            assertThat(result.result().lines()).hasSize(1);
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void 재고_부족으로_거부된_주문은_결과_조회에서_NOT_APPLIED() {
+        // 409면 키 저장까지 함께 롤백된다 → 조회 시점에는 NOT_APPLIED (최종 판단은 07 게시본 복구 규칙: 취소 전 같은 본문 재전송)
+        assertThat(outcome(ship("SO-2026-0904", "WH-HQ-002", "WH-BR-038", "BRK-PAD-FR-001", 100)))
+                .isEqualTo(StockErrorCode.STOCK_INSUFFICIENT.code());
+        assertThat(stockChangeResultService.getResult("SO-2026-0904", StockChangeType.SO_SHIP).status())
+                .isEqualTo(StockChangeResultResponse.Status.NOT_APPLIED);
+    }
+
+    /** pg_locks에서 advisory 잠금 수: mode = ExclusiveLock(단독)·ShareLock(공유), granted = 잡았나(true)·기다리나(false) */
+    private int advisoryLocks(String mode, boolean granted) {
+        return jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND mode = ? AND granted = ?",
+                Integer.class, mode, granted);
+    }
+
+    /** 조건이 참이 될 때까지 최대 5초 동안 50ms마다 다시 본다 */
+    private static void waitUntil(BooleanSupplier condition, String failMessage) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (!condition.getAsBoolean()) {
+            if (System.nanoTime() > deadline) {
+                throw new AssertionError(failMessage);
+            }
+            Thread.sleep(50);
+        }
+    }
+
+    /**
+     * 방해꾼 스레드가 release 신호를 기다린다. 앞의 확인 두 번(waitUntil 각 최대 5초)보다 충분히 길게 잡아,
+     * 확인이 끝나기 전에 행 잠금이 저절로 풀리지 않게 한다. 테스트가 실패해도 finally의 release와 shutdownNow로 풀린다
+     */
+    private static void await(CountDownLatch latch) {
+        try {
+            latch.await(30, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     /** 성공이면 "OK", 업무 오류면 오류 코드 */

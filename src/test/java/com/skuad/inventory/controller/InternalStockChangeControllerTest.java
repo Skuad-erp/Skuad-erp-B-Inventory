@@ -1,6 +1,7 @@
 package com.skuad.inventory.controller;
 
 import static org.hamcrest.Matchers.nullValue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -235,6 +236,13 @@ class InternalStockChangeControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"))
                 .andExpect(jsonPath("$.error.details.orderNo").exists());
+        // 주문번호에 '/' 같은 글자: 결과 조회 경로로 찾을 수 없으므로 처음부터 거부
+        change("""
+                {"changeType": "PO_RECEIVE", "orderNo": "PO-2026/A", "warehouseCode": "WH-HQ-001",
+                 "businessDate": "2026-12-15", "actor": {"employeeNumber": "HQ002", "name": "박철수"},
+                 "lines": [{"lineNo": 1, "sku": "RLY-12V-30A-01", "quantity": 1}]}""")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.details.orderNo").value("영문 대문자·숫자·하이픈 1~40자여야 합니다."));
         // 출고에 수령 지점 없음 + 수량 0
         change("""
                 {"changeType": "SO_SHIP", "orderNo": "SO-2026-0001", "warehouseCode": "WH-HQ-001",
@@ -308,6 +316,56 @@ class InternalStockChangeControllerTest {
                 SELECT count(*) FROM stock s
                 WHERE s.current_qty <> COALESCE((SELECT sum(m.delta) FROM stock_movement m
                                                  WHERE m.warehouse_id = s.warehouse_id AND m.sku = s.sku), 0)""")).isZero();
+    }
+
+    // ===== IV-API-02 결과 조회 =====
+
+    @Test
+    void 반영된_주문은_APPLIED와_처음_결과를_돌려준다() throws Exception {
+        change("""
+                {"changeType": "PO_RECEIVE", "orderNo": "PO-2026-0004", "warehouseCode": "WH-HQ-001",
+                 "businessDate": "2026-12-15", "actor": {"employeeNumber": "HQ002", "name": "박철수"},
+                 "lines": [{"lineNo": 1, "sku": "RLY-12V-30A-01", "quantity": 100},
+                           {"lineNo": 2, "sku": "IGN-COIL-V6-01", "quantity": 20}]}""")
+                .andExpect(status().isOk());
+
+        result(" po-2026-0004 ", "PO_RECEIVE")   // 주문번호는 앞뒤 공백 제거 + 대문자로 맞춰 찾는다
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("APPLIED"))
+                .andExpect(jsonPath("$.data.result.changeType").value("PO_RECEIVE"))
+                .andExpect(jsonPath("$.data.result.orderNo").value("PO-2026-0004"))
+                .andExpect(jsonPath("$.data.result.warehouseCode").value("WH-HQ-001"))
+                .andExpect(jsonPath("$.data.result.businessDate").value("2026-12-15"))
+                .andExpect(jsonPath("$.data.result.processedAt").exists())
+                .andExpect(jsonPath("$.data.result.replayed").doesNotExist())
+                .andExpect(jsonPath("$.data.result.lines[0].sku").value("RLY-12V-30A-01"))
+                .andExpect(jsonPath("$.data.result.lines[0].quantityAfter").value(100))
+                .andExpect(jsonPath("$.data.result.lines[1].quantityAfter").value(48));
+        // 조회는 재고를 바꾸지 않는다
+        assertThat(stock("WH-HQ-001", "RLY-12V-30A-01")).isEqualTo(100);
+    }
+
+    @Test
+    void 반영_안_된_주문은_404가_아니라_200과_NOT_APPLIED() throws Exception {
+        result("PO-2026-0999", "PO_RECEIVE")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("NOT_APPLIED"))
+                .andExpect(jsonPath("$.data.result").value(nullValue()));
+        // 409로 거부된 주문이 NOT_APPLIED인지는 StockChangeConcurrencyTest에서 본다
+        // (이 클래스는 테스트 트랜잭션 안이라 거부된 요청의 키 저장도 롤백되지 않고 남아 보이기 때문)
+    }
+
+    @Test
+    void 처리_종류가_세_값이_아니면_400_VALIDATION_ERROR() throws Exception {
+        result("PO-2026-0004", "TRANSFER")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.error.details.changeType").exists());
+        result("PO-2026-0004", "po_receive").andExpect(status().isBadRequest());
+    }
+
+    private ResultActions result(String orderNo, String changeType) throws Exception {
+        return mockMvc.perform(get("/internal/inventory/stock-changes/{orderNo}/{changeType}", orderNo, changeType));
     }
 
     private ResultActions change(String body) throws Exception {
