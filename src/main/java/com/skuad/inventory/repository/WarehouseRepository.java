@@ -15,6 +15,12 @@ public interface WarehouseRepository extends JpaRepository<Warehouse, Long> {
 
     Optional<Warehouse> findByCode(String code);
 
+    /** TN-API-01: 지점 창고 전체(비활성 포함), 코드 오름차순 */
+    List<Warehouse> findByTypeOrderByCodeAsc(WarehouseType type);
+
+    /** TN-API-01: 활성 지점 창고만, 코드 오름차순 */
+    List<Warehouse> findByTypeAndActiveTrueOrderByCodeAsc(WarehouseType type);
+
     /**
      * SO 출고용: 수령 지점 행을 공유 잠금(SELECT ... FOR SHARE)으로 읽는다.
      * 출고끼리는 동시에 진행되고, 같은 지점의 비활성화(행 쓰기 잠금)는 출고가 끝날 때까지 기다린다(FR-SO-13).

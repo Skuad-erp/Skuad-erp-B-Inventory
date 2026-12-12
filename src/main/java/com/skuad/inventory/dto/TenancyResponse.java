@@ -3,7 +3,7 @@ package com.skuad.inventory.dto;
 import com.skuad.inventory.domain.TenancyType;
 import com.skuad.inventory.domain.Warehouse;
 
-/** IV-API-05 소속 확인 응답 (07 게시본). 비활성 지점도 active false로 돌려준다 */
+/** 소속 한 건: IV-API-05 소속 확인 응답(07 게시본)과 TN-API-01 소속 목록의 항목. 비활성 지점도 active false로 돌려준다 */
 public record TenancyResponse(String code, TenancyType type, String name, boolean active) {
 
     public static final String HQ_CODE = "HQ";
