@@ -24,6 +24,7 @@ import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
 import com.nimbusds.jose.jwk.source.ImmutableJWKSet;
 import com.skuad.inventory.TestcontainersConfiguration;
+import com.skuad.inventory.global.security.JwtSigningKeys;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -37,7 +38,6 @@ import org.springframework.http.MediaType;
 import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
 import org.springframework.security.oauth2.jwt.JwsHeader;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
-import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
@@ -46,8 +46,9 @@ import org.springframework.test.web.servlet.ResultActions;
 
 /**
  * dev가 아닌 프로필(배포·공통 EC2 기준)의 보안 설정. 일부러 @ActiveProfiles("dev")를 붙이지 않는다.
- * User/Auth와 같은 형식(RS256, iss, sub = client_id, aud·scope = 호출 대상, 5분)의 서비스 토큰을 테스트 키로 직접 서명해서 보낸다.
- * 디코더는 운영과 같은 검사(SecurityConfig.withServiceTokenValidation)에 JWKS 주소 대신 테스트 공개키만 넣은 것.
+ * User/Auth와 같은 형식의 서비스 토큰(RS256, iss, sub = client_id, aud·scope = 호출 대상, 5분)과
+ * 사용자 토큰(sub·name·role·tenancy_*·status·sid, 30분)을 테스트 키로 직접 서명해서 보낸다.
+ * 운영과 같은 검사 규칙에 공개키만 테스트 키로 바꾼다(@Primary JwtSigningKeys).
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -62,9 +63,9 @@ class SecurityConfigTest {
     static class TestKeys {
         @Bean
         @Primary
-        JwtDecoder testJwtDecoder() throws JOSEException {
-            return SecurityConfig.withServiceTokenValidation(
-                    NimbusJwtDecoder.withPublicKey(KEY.toRSAPublicKey()).build(), ISSUER);
+        JwtSigningKeys testSigningKeys() throws JOSEException {
+            var publicKey = KEY.toRSAPublicKey();
+            return () -> NimbusJwtDecoder.withPublicKey(publicKey).build();
         }
     }
 
@@ -199,16 +200,86 @@ class SecurityConfigTest {
         expectDenied(call(get("/internal/inventory/stock-changes/PO-2026-0999/PO_RECEIVE"), "item"));
     }
 
+    // ===== 사용자 API: 사용자 토큰 =====
+
     @Test
-    void 내부_API_밖의_경로는_막힌다() throws Exception {
+    void 소속_목록은_ACTIVE인_모든_역할이_볼_수_있다() throws Exception {
+        for (String[] user : ALL_USERS) {
+            mockMvc.perform(get("/api/tenancies").header(HttpHeaders.AUTHORIZATION,
+                            bearer(userToken(user[0], user[1], "ACTIVE", c -> { }))))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.items[0].code").value("HQ"));
+        }
+    }
+
+    @Test
+    void 사용자_API에_토큰이_없거나_틀리면_401_AUTH_ACCESS_TOKEN_INVALID() throws Exception {
+        mockMvc.perform(get("/api/tenancies"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, "Bearer"))
+                .andExpect(jsonPath("$.error.code").value("AUTH_ACCESS_TOKEN_INVALID"));
+        expectInvalidUser(userToken("HQ_MANAGER", "HQ", "ACTIVE", c -> c
+                .issuedAt(Instant.now().minus(40, ChronoUnit.MINUTES))
+                .expiresAt(Instant.now().minus(10, ChronoUnit.MINUTES))));                          // 만료
+        expectInvalidUser(userToken("HQ_MANAGER", "HQ", "SUSPENDED", c -> { }));                    // 정지 계정
+        expectInvalidUser(userToken("HQ_STAFF", "WH-BR-001", "ACTIVE", c -> { }));                  // 본사 역할 + 지점 소속
+        expectInvalidUser(userToken("BRANCH_STAFF", "WH-BR-001", "ACTIVE",
+                c -> c.claim("tenancy_type", "HQ")));                                                // 지점 역할 + 본사 유형
+        expectInvalidUser(token("sales", c -> { }));                                                // 서비스 토큰
+    }
+
+    @Test
+    void 비밀번호_변경_전_PENDING은_403_AUTH_PASSWORD_CHANGE_REQUIRED() throws Exception {
+        mockMvc.perform(get("/api/tenancies").header(HttpHeaders.AUTHORIZATION,
+                        bearer(userToken("BRANCH_STAFF", "WH-BR-001", "PENDING", c -> { }))))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error.code").value("AUTH_PASSWORD_CHANGE_REQUIRED"));
+    }
+
+    @Test
+    void 목록에_없는_경로는_막힌다() throws Exception {
         mockMvc.perform(get("/api/warehouses"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.error.code").value("AUTH_ACCESS_TOKEN_INVALID"));
         mockMvc.perform(get("/actuator/info")).andExpect(status().isUnauthorized());
-        expectDenied(call(get("/api/warehouses"), "sales"));
+        // 아직 없는 사용자 API는 맞는 사용자 토큰이어도 403
+        mockMvc.perform(get("/api/warehouses").header(HttpHeaders.AUTHORIZATION,
+                        bearer(userToken("HQ_MANAGER", "HQ", "ACTIVE", c -> { }))))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error.code").value("AUTH_ACCESS_DENIED"));
     }
 
     // ===== 도우미 =====
+
+    /** {역할, 소속 코드}: 시드 사용자 기준 (지점은 강남 WH-BR-001) */
+    static final String[][] ALL_USERS = {
+            {"ADMIN", "HQ"}, {"HQ_MANAGER", "HQ"}, {"HQ_STAFF", "HQ"},
+            {"BRANCH_MANAGER", "WH-BR-001"}, {"BRANCH_STAFF", "WH-BR-001"}};
+
+    /** User/Auth AccessTokenService와 같은 클레임: sub(사번)·name·role·tenancy_type·tenancy_code·status·sid, 30분 */
+    private static JwtClaimsSet.Builder userToken(String role, String tenancyCode, String status,
+                                                  Consumer<JwtClaimsSet.Builder> customize) {
+        Instant now = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+        String tenancyType = "HQ".equals(tenancyCode) ? "HQ" : "BRANCH";
+        JwtClaimsSet.Builder claims = JwtClaimsSet.builder()
+                .issuer(ISSUER).issuedAt(now).expiresAt(now.plus(30, ChronoUnit.MINUTES))
+                .subject("HQ001").claim("name", "테스트")
+                .claim("role", role).claim("tenancy_type", tenancyType).claim("tenancy_code", tenancyCode)
+                .claim("status", status).claim("sid", 1L);
+        customize.accept(claims);
+        return claims;
+    }
+
+    private static String bearer(JwtClaimsSet.Builder claims) {
+        return "Bearer " + sign(claims, KEY);
+    }
+
+    private void expectInvalidUser(JwtClaimsSet.Builder claims) throws Exception {
+        mockMvc.perform(get("/api/tenancies").header(HttpHeaders.AUTHORIZATION, bearer(claims)))
+                .andExpect(status().isUnauthorized())
+                .andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, "Bearer error=\"invalid_token\""))
+                .andExpect(jsonPath("$.error.code").value("AUTH_ACCESS_TOKEN_INVALID"));
+    }
 
     /** User/Auth ServiceTokenService와 같은 클레임: sub = client_id = 호출자, aud = scope = [inventory], 5분 */
     private static JwtClaimsSet.Builder token(String caller, Consumer<JwtClaimsSet.Builder> customize) {
