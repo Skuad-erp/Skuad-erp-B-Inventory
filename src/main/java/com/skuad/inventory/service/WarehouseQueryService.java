@@ -1,5 +1,6 @@
 package com.skuad.inventory.service;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -17,7 +18,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** 창고·소속 조회 (IV-API-04·05·07). 코드는 앞뒤 공백 제거 + 대문자로 맞춘 뒤 찾는다(SKU 정규화와 같은 규칙) */
+/** 창고·소속 조회 (IV-API-04·05·07, TN-API-01). 코드는 앞뒤 공백 제거 + 대문자로 맞춘 뒤 찾는다(SKU 정규화와 같은 규칙) */
 @Service
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
@@ -79,5 +80,19 @@ public class WarehouseQueryService {
     /** LIKE 특수 문자(\, %, _)를 글자 그대로 찾도록 \로 이스케이프 */
     private static String escapeLike(String text) {
         return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+    }
+
+    /**
+     * TN-API-01 소속 목록 (FR-TN-01): 본사(HQ, "본사") 1건 + 지점 창고. 본사 창고(WH-HQ-*)는 소속이 아니라서 뺀다.
+     * 기본은 활성 지점만, includeInactive면 비활성(폐점) 지점도(그 지점 소속으로 남은 사용자의 소속명 표시용). HQ 먼저, 지점은 코드 오름차순
+     */
+    public List<TenancyResponse> getTenancies(boolean includeInactive) {
+        List<Warehouse> branches = includeInactive
+                ? warehouseRepository.findByTypeOrderByCodeAsc(WarehouseType.BRANCH)
+                : warehouseRepository.findByTypeAndActiveTrueOrderByCodeAsc(WarehouseType.BRANCH);
+        List<TenancyResponse> tenancies = new ArrayList<>(branches.size() + 1);
+        tenancies.add(TenancyResponse.headquarters());
+        branches.forEach(branch -> tenancies.add(TenancyResponse.branch(branch)));
+        return tenancies;
     }
 }
