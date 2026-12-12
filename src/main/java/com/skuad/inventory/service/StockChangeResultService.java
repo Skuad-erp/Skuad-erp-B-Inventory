@@ -25,8 +25,8 @@ public class StockChangeResultService {
     private final StockChangeRepository stockChangeRepository;
 
     /**
-     * 같은 키를 이미 처리 중이면 끝날 때까지 기다린 뒤 조회한다. NOT_APPLIED는 "조회 시점 기준 미반영"(처리 중인 요청도 없음)이고,
-     * 아직 도착하지 않은 지연 요청이 뒤에 반영될 수 있다 → 호출자는 취소 전에 같은 본문으로 IV-API-01을 재전송한다(07 게시본 복구 규칙).
+     * 같은 키를 이미 처리 중(키 잠금을 잡은 상태)이면 끝날 때까지 기다린 뒤 조회한다. NOT_APPLIED는 "조회 시점 기준 미반영"이고,
+     * 아직 잠금을 잡기 전인 요청(도착 전·앞단 지연)은 알 수 없어 뒤에 반영될 수 있다 → 호출자는 취소 전에 같은 본문으로 IV-API-01을 재전송한다(07 게시본 복구 규칙).
      * 주문번호는 IV-API-01과 같게 앞뒤 공백 제거 + 대문자로 맞춘다. 없는 키도 404가 아니라 NOT_APPLIED(경로 오류와 구분)
      */
     @Transactional(readOnly = true)

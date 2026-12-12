@@ -10,7 +10,7 @@ import com.skuad.inventory.domain.StockChangeType;
 /**
  * IV-API-02 응답 (07 게시본). 항상 200.
  * - APPLIED: 반영됨, result = 처음 처리 결과(IV-API-01 응답에서 replayed만 뺀 것)
- * - NOT_APPLIED: 조회 시점 기준 반영 안 됨(처리 중인 요청도 없음), result = null. 최종 미반영 보장은 아님(07 게시본 복구 규칙)
+ * - NOT_APPLIED: 조회 시점 기준 반영 안 됨, result = null. 아직 잠금을 잡기 전인 요청이 있다면 뒤에 반영될 수 있어 최종 미반영 보장은 아님(07 게시본 복구 규칙)
  */
 public record StockChangeResultResponse(Status status, Result result) {
 
