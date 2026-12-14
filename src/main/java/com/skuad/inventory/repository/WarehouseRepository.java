@@ -1,5 +1,6 @@
 package com.skuad.inventory.repository;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -7,13 +8,22 @@ import com.skuad.inventory.domain.Warehouse;
 import com.skuad.inventory.domain.WarehouseType;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
-public interface WarehouseRepository extends JpaRepository<Warehouse, Long> {
+public interface WarehouseRepository extends JpaRepository<Warehouse, Long>, JpaSpecificationExecutor<Warehouse> {
 
     Optional<Warehouse> findByCode(String code);
+
+    boolean existsByCode(String code);
+
+    /** 목록의 담당 창고 이름을 한 번에 가져오기(행마다 조회하지 않게) */
+    List<Warehouse> findByCodeIn(Collection<String> codes);
+
+    /** WH-API-06: 활성 창고 전체, 본사 창고 먼저(type HQ < BRANCH), 코드 오름차순 */
+    List<Warehouse> findByActiveTrueOrderByTypeAscCodeAsc();
 
     /** TN-API-01: 지점 창고 전체(비활성 포함), 코드 오름차순 */
     List<Warehouse> findByTypeOrderByCodeAsc(WarehouseType type);
