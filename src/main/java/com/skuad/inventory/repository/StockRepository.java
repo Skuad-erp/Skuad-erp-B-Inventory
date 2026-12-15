@@ -15,6 +15,9 @@ public interface StockRepository extends JpaRepository<Stock, Long> {
 
     List<Stock> findByWarehouseIdAndSkuIn(Long warehouseId, Collection<String> skus);
 
+    /** WH-API-05: 현재고가 1 이상인 재고 행이 있나(FR-WH-04 비활성화 조건) */
+    boolean existsByWarehouseIdAndCurrentQuantityGreaterThan(Long warehouseId, int quantity);
+
     /**
      * 재고 변경용: 행을 SKU 오름차순으로 잠근다(SELECT ... FOR UPDATE).
      * 모든 요청이 같은 순서로 잠그므로 두 요청이 서로의 잠금을 기다리는 데드락이 생기지 않는다(FR-IF-01).

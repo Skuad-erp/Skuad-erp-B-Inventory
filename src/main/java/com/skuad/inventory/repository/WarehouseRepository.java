@@ -19,6 +19,17 @@ public interface WarehouseRepository extends JpaRepository<Warehouse, Long>, Jpa
 
     boolean existsByCode(String code);
 
+    /** WH-API-05: 창고 행을 쓰기 잠금(SELECT ... FOR UPDATE). 같은 지점으로 가는 SO 출고(FOR SHARE)와 겹치지 않게 */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select w from Warehouse w where w.code = :code")
+    Optional<Warehouse> findByCodeForUpdate(@Param("code") String code);
+
+    /** WH-API-05: 활성 창고 수(유형별). 마지막 활성 본사 창고 확인용 */
+    long countByTypeAndActiveTrue(WarehouseType type);
+
+    /** WH-API-05: 이 본사 창고를 담당 창고로 쓰는 활성 지점이 있나(D-23) */
+    boolean existsBySupplyWarehouseCodeAndActiveTrue(String supplyWarehouseCode);
+
     /** 목록의 담당 창고 이름을 한 번에 가져오기(행마다 조회하지 않게) */
     List<Warehouse> findByCodeIn(Collection<String> codes);
 
