@@ -1,4 +1,4 @@
-    package com.skuad.inventory.dto;
+package com.skuad.inventory.dto;
 
 import com.skuad.inventory.domain.Warehouse;
 import com.skuad.inventory.domain.WarehouseType;

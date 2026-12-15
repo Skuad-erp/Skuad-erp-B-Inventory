@@ -2,6 +2,7 @@ package com.skuad.inventory.controller;
 
 import java.net.URI;
 
+import com.skuad.inventory.dto.WarehouseActivationRequest;
 import com.skuad.inventory.dto.WarehouseCreateRequest;
 import com.skuad.inventory.dto.WarehouseDetailResponse;
 import com.skuad.inventory.dto.WarehouseListItemResponse;
@@ -27,7 +28,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** 창고 관리 API (Gateway 공개). 접근 조건(목록·상세·선택 목록 전원, 등록·수정 관리 권한)은 SecurityConfig */
+/** 창고 관리 API (Gateway 공개). 접근 조건(목록·상세·선택 목록 전원, 등록·수정·활성 전환 관리 권한)은 SecurityConfig */
 @RestController
 @RequestMapping("/api/warehouses")
 @RequiredArgsConstructor
@@ -65,5 +66,12 @@ public class WarehouseController {
     public ApiResponse<WarehouseDetailResponse> update(@PathVariable String warehouseCode,
                                                        @Valid @RequestBody WarehouseUpdateRequest request) {
         return ApiResponse.ok(warehouseService.update(warehouseCode, request));
+    }
+
+    /** WH-API-05 창고 활성 전환. 응답은 전환 뒤 상세(이미 그 상태여도 200) */
+    @PatchMapping("/{warehouseCode}/activation")
+    public ApiResponse<WarehouseDetailResponse> changeActivation(@PathVariable String warehouseCode,
+                                                                 @Valid @RequestBody WarehouseActivationRequest request) {
+        return ApiResponse.ok(warehouseService.changeActivation(warehouseCode, request.active()));
     }
 }

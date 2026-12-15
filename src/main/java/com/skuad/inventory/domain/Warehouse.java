@@ -23,7 +23,7 @@ import org.hibernate.type.SqlTypes;
 /**
  * 창고 = 소속 명단 (FR-WH-01~04, FR-TN-01~02).
  * 지점 창고 코드가 곧 지점 사용자의 소속 코드다(D-02). 담당 본사 창고는 코드로만 들고 있다(DB FK가 존재를 보장).
- *  * 등록·수정(WH-API-01·04)은 아래 메서드로, 비활성화·재활성화(WH-API-05)는 12/15 이슈에서 더한다.
+ * 등록·수정(WH-API-01·04)·활성 전환(WH-API-05)은 아래 메서드로. 규칙 검사는 서비스에서 끝난 뒤 부른다.
  */
 @Entity
 @Table(name = "warehouse")
@@ -95,5 +95,10 @@ public class Warehouse {
     /** 담당 본사 창고 변경(지점만). 활성 본사 창고인지는 서비스에서 확인한다 */
     public void changeSupplyWarehouse(String supplyWarehouseCode) {
         this.supplyWarehouseCode = supplyWarehouseCode;
+    }
+
+    /** 활성·비활성 전환(FR-WH-04). 비활성화 조건(재고 0, 담당 창고 아님, 도착 대기 없음)은 서비스에서 확인한다 */
+    public void changeActive(boolean active) {
+        this.active = active;
     }
 }
