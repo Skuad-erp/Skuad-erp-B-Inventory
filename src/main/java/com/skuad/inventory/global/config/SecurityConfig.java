@@ -1,5 +1,6 @@
 package com.skuad.inventory.global.config;
 
+import static com.skuad.inventory.global.security.AccessRules.activeRoles;
 import static com.skuad.inventory.global.security.AccessRules.activeUser;
 import static com.skuad.inventory.global.security.AccessRules.callers;
 
@@ -9,6 +10,7 @@ import java.util.Map;
 import com.skuad.inventory.global.security.JwtSigningKeys;
 import com.skuad.inventory.global.security.SecurityExceptionHandler;
 import com.skuad.inventory.global.security.ServiceJwtValidator;
+import com.skuad.inventory.global.security.UserRole;
 import com.skuad.inventory.global.security.UserJwtValidator;
 import jakarta.servlet.DispatcherType;
 import org.springframework.beans.factory.annotation.Value;
@@ -109,7 +111,10 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(healthCheck()).permitAll()
-                        .requestMatchers(HttpMethod.GET, "/api/tenancies").access(activeUser())   // TN-API-01: 전원
+                        .requestMatchers(HttpMethod.GET, "/api/tenancies").access(activeUser())                            // TN-API-01: 전원
+                        .requestMatchers(HttpMethod.GET, "/api/warehouses", "/api/warehouses/*").access(activeUser())       // WH-API-02·03·06: 전원(선택 목록의 지점 범위는 서비스)
+                        .requestMatchers(HttpMethod.POST, "/api/warehouses").access(activeRoles(UserRole.MANAGER))        // WH-API-01: 관리 권한
+                        .requestMatchers(HttpMethod.PATCH, "/api/warehouses/*").access(activeRoles(UserRole.MANAGER))     // WH-API-04: 관리 권한
                         .anyRequest().denyAll())
                 .exceptionHandling(exceptions -> exceptions
                         .authenticationEntryPoint(handler)
