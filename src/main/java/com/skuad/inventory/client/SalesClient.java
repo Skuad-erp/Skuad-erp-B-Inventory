@@ -6,20 +6,25 @@ import java.time.Duration;
 import com.skuad.inventory.global.response.ApiResponse;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
+import org.springframework.http.converter.FormHttpMessageConverter;
 import org.springframework.security.oauth2.client.AuthorizedClientServiceOAuth2AuthorizedClientManager;
 import org.springframework.security.oauth2.client.OAuth2AuthorizeRequest;
 import org.springframework.security.oauth2.client.OAuth2AuthorizedClient;
 import org.springframework.security.oauth2.client.OAuth2AuthorizedClientProviderBuilder;
 import org.springframework.security.oauth2.client.OAuth2AuthorizedClientService;
+import org.springframework.security.oauth2.client.endpoint.RestClientClientCredentialsTokenResponseClient;
+import org.springframework.security.oauth2.client.http.OAuth2ErrorResponseErrorHandler;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
+import org.springframework.security.oauth2.core.http.converter.OAuth2AccessTokenResponseHttpMessageConverter;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
 /**
  * Inventory → Sales 내부 API 호출 (User/Auth 「백엔드 서비스 간 인증 가이드」 기준).
  * 서비스 토큰은 OAuth2 Client Credentials(등록 이름 "sales": client-id inventory, scope sales)로 받고, 만료 전까지 재사용한다.
- * 타임아웃은 연결 3초·읽기 5초(COM-06). 토큰·비밀값은 로그에 남기지 않는다.
+ * 타임아웃은 토큰 발급·Sales 호출 모두 연결 3초·읽기 5초(COM-06). 토큰·비밀값은 로그에 남기지 않는다.
  */
 @Component
 public class SalesClient {
@@ -36,12 +41,27 @@ public class SalesClient {
     public SalesClient(ClientRegistrationRepository registrations, OAuth2AuthorizedClientService authorizedClients,
                        @Value("${spring.security.oauth2.client.registration.sales.client-id}") String clientId,
                        @Value("${inventory.sales.base-url}") String baseUrl) {
-        this.tokenManager = new AuthorizedClientServiceOAuth2AuthorizedClientManager(registrations, authorizedClients);
-        this.tokenManager.setAuthorizedClientProvider(OAuth2AuthorizedClientProviderBuilder.builder().clientCredentials().build());
-        this.clientId = clientId;
         HttpClient httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
         JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
         requestFactory.setReadTimeout(Duration.ofSeconds(5));
+
+        // 토큰 발급 요청에도 같은 제한 시간을 건다(기본 토큰 client에는 제한이 없어, User/Auth가 응답하지 않으면 잠금을 쥔 채 계속 기다림).
+        // 토큰 응답을 읽는 변환기·오류 처리기는 Spring Security 기본 토큰 client와 같은 구성
+        OAuth2ErrorResponseErrorHandler tokenErrorHandler = new OAuth2ErrorResponseErrorHandler();
+        RestClientClientCredentialsTokenResponseClient tokenClient = new RestClientClientCredentialsTokenResponseClient();
+        tokenClient.setRestClient(RestClient.builder()
+                .requestFactory(requestFactory)
+                .configureMessageConverters(converters -> converters
+                        .addCustomConverter(new FormHttpMessageConverter())
+                        .addCustomConverter(new OAuth2AccessTokenResponseHttpMessageConverter()))
+                .defaultStatusHandler(HttpStatusCode::isError,
+                        (request, response) -> tokenErrorHandler.handleError(request.getURI(), request.getMethod(), response))
+                .build());
+        this.tokenManager = new AuthorizedClientServiceOAuth2AuthorizedClientManager(registrations, authorizedClients);
+        this.tokenManager.setAuthorizedClientProvider(OAuth2AuthorizedClientProviderBuilder.builder()
+                .clientCredentials(credentials -> credentials.accessTokenResponseClient(tokenClient))
+                .build());
+        this.clientId = clientId;
         this.restClient = RestClient.builder().baseUrl(baseUrl).requestFactory(requestFactory).build();
     }
 
