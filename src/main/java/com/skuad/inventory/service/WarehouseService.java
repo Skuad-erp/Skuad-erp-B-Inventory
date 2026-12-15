@@ -242,6 +242,8 @@ public class WarehouseService {
 
     /**
      * 담당 창고 규칙(FR-WH-01·03): 지점은 활성 본사 창고가 있어야 하고, 본사 창고에는 넣을 수 없다.
+     * 담당 본사 창고는 공유 잠금으로 읽어 그 창고의 비활성화(FOR UPDATE)와 순서를 정한다(ERD 5.3):
+     * 비활성화가 먼저면 끝날 때까지 기다렸다가 비활성을 보고 거절, 등록·수정이 먼저면 비활성화가 이 지점을 보고 거절
      * @param required 등록이면 지점에 필수, 수정이면 보낸 경우만 검사
      */
     private void checkSupplyWarehouse(WarehouseType type, String supplyCode, boolean required, Map<String, String> errors) {
@@ -257,7 +259,7 @@ public class WarehouseService {
             }
             return;
         }
-        boolean activeHeadquarters = warehouseRepository.findByCode(supplyCode)
+        boolean activeHeadquarters = warehouseRepository.findByCodeForShare(supplyCode)
                 .filter(supply -> supply.getType() == WarehouseType.HQ && supply.isActive())
                 .isPresent();
         if (!activeHeadquarters) {

@@ -43,8 +43,8 @@ public interface WarehouseRepository extends JpaRepository<Warehouse, Long>, Jpa
     List<Warehouse> findByTypeAndActiveTrueOrderByCodeAsc(WarehouseType type);
 
     /**
-     * SO 출고용: 수령 지점 행을 공유 잠금(SELECT ... FOR SHARE)으로 읽는다.
-     * 출고끼리는 동시에 진행되고, 같은 지점의 비활성화(행 쓰기 잠금)는 출고가 끝날 때까지 기다린다(FR-SO-13).
+     * 창고 행을 공유 잠금(SELECT ... FOR SHARE)으로 읽는다. 재고 변경의 대상 창고·수령 지점, 지점 등록·수정의 담당 본사 창고.
+     * 공유 잠금끼리는 동시에 진행되고, 같은 창고의 비활성화(행 쓰기 잠금)와는 한쪽이 끝날 때까지 기다린다(FR-SO-13, ERD 5.1·5.3).
      */
     @Lock(LockModeType.PESSIMISTIC_READ)
     @Query("select w from Warehouse w where w.code = :code")

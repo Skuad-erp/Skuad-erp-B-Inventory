@@ -92,9 +92,9 @@ public class StockChangeService {
 
     private StockChangeResponse apply(Command command) {
         StockChangeType type = command.changeType();
-        Warehouse target = activeWarehouse(command.warehouseCode(), type.targetWarehouseType(), false);
+        Warehouse target = activeWarehouse(command.warehouseCode(), type.targetWarehouseType());
         if (type == StockChangeType.SO_SHIP) {
-            activeWarehouse(command.destinationCode(), WarehouseType.BRANCH, true);
+            activeWarehouse(command.destinationCode(), WarehouseType.BRANCH);
         }
         requireSnapshots(command.skus());
 
@@ -159,11 +159,12 @@ public class StockChangeService {
 
     /**
      * 창고 검사(D-24): 없으면 404, 유형이 다르면 400 WAREHOUSE_TYPE_MISMATCH, 비활성이면 400 WAREHOUSE_INACTIVE.
-     * SO 출고의 수령 지점은 공유 잠금으로 읽어 지점 비활성화와 겹치지 않게 한다.
+     * 대상 창고(SO 출고는 수령 지점도)를 공유 잠금으로 읽는다(ERD 5.1): 재고 변경끼리는 동시에 진행되고,
+     * 그 창고의 비활성화(행 쓰기 잠금, WH-API-05)와는 순서가 정해진다 — 변경이 먼저면 비활성화가 재고를 보고 거절,
+     * 비활성화가 먼저면 이 검사에서 WAREHOUSE_INACTIVE.
      */
-    private Warehouse activeWarehouse(String code, WarehouseType expectedType, boolean lockForShare) {
-        Optional<Warehouse> found = lockForShare ? warehouseRepository.findByCodeForShare(code) : warehouseRepository.findByCode(code);
-        Warehouse warehouse = found.orElseThrow(() ->
+    private Warehouse activeWarehouse(String code, WarehouseType expectedType) {
+        Warehouse warehouse = warehouseRepository.findByCodeForShare(code).orElseThrow(() ->
                 new BusinessException(WarehouseErrorCode.WAREHOUSE_NOT_FOUND, Map.of("warehouseCode", code)));
         if (warehouse.getType() != expectedType) {
             throw new BusinessException(WarehouseErrorCode.WAREHOUSE_TYPE_MISMATCH,
