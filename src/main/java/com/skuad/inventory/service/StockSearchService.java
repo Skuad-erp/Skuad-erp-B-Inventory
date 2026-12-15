@@ -39,16 +39,21 @@ public class StockSearchService {
         return stockSearchRepository.summarize(scope(null, user));
     }
 
-    /** 조회할 창고 코드. null = 활성 창고 전체(본사), 지점은 항상 자기 지점 하나 */
-    private static List<String> scope(List<String> requested, LoginUser user) {
-        if (user == null || user.isHeadquarters()) {
-            return requested;
+    /**
+     * 조회할 창고 범위. 소속 제한과 "직접 골랐나"를 따로 둔다(PR #25 리뷰):
+     * - 고르지 않음: 활성 창고만(본사는 전체, 지점은 자기 지점 — 폐점한 자기 지점은 안 보임)
+     * - 직접 고름: 고른 창고 그대로(비활성도 보임). 지점이 다른 창고를 고르면 404
+     */
+    private static StockSearchRepository.Scope scope(List<String> requested, LoginUser user) {
+        boolean headquarters = (user == null || user.isHeadquarters());
+        if (requested == null) {
+            return new StockSearchRepository.Scope(headquarters ? null : List.of(user.tenancyCode()), true);
         }
-        if (requested != null) {
+        if (!headquarters) {
             requested.stream().filter(code -> !user.canAccessWarehouse(code)).findFirst().ifPresent(code -> {
                 throw new BusinessException(WarehouseErrorCode.WAREHOUSE_NOT_FOUND, Map.of("warehouseCode", code));
             });
         }
-        return List.of(user.tenancyCode());
+        return new StockSearchRepository.Scope(requested, false);
     }
 }

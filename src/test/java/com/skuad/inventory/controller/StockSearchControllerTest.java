@@ -11,6 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.time.Duration;
+import java.util.Collections;
 
 import com.skuad.inventory.TestcontainersConfiguration;
 import org.junit.jupiter.api.Test;
@@ -156,6 +157,30 @@ class StockSearchControllerTest {
                     .andExpect(jsonPath("$.data.items[0].lastAdjustedAt").value("2026-12-14T09:30:00+09:00"))
                     .andExpect(jsonPath("$.data.items[1].lastAdjustedAt").value(org.hamcrest.Matchers.nullValue()));
         }
+    }
+
+    @Test
+    void 아주_긴_상태_필터도_500_없이_처리한다() throws Exception {
+        // 예전 정규식은 OUT를 1,536번 이어 붙인 값에서 스택이 넘쳤다(PR #25 리뷰). possessive 반복으로 바꿈
+        String manyOuts = String.join(",", Collections.nCopies(1536, "OUT"));
+        mockMvc.perform(get("/api/stocks").param("status", manyOuts))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalCount").value(49));
+        mockMvc.perform(get("/api/stocks").param("status", manyOuts + ",LOW"))   // 마지막 값이 틀리면 400
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.details.status").exists());
+    }
+
+    @Test
+    void 아주_큰_수량도_상태를_계산한다() throws Exception {
+        // 안전재고 × 3이 int 범위를 넘어도 넘치지 않게 bigint로 곱한다(PR #25 리뷰)
+        jdbcTemplate.update("""
+                UPDATE stock SET current_qty = 1000000000, safety_stock = 1000000000
+                WHERE sku = 'BRK-PAD-FR-001' AND warehouse_id = (SELECT id FROM warehouse WHERE code = 'WH-HQ-001')""");
+        mockMvc.perform(get("/api/stocks").param("keyword", "BRK-PAD-FR-001").param("warehouseCodes", "WH-HQ-001"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items[0].status").value("NORMAL"));
+        mockMvc.perform(get("/api/stocks/summary")).andExpect(status().isOk());
     }
 
     @Test

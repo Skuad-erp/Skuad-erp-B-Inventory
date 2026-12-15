@@ -24,7 +24,8 @@ public enum StockStatus {
         if (currentQuantity < appliedSafetyStock) {
             return SHORTAGE;
         }
-        if (appliedSafetyStock > 0 && currentQuantity > appliedSafetyStock * EXCESS_MULTIPLIER) {
+        // long으로 곱한다: 안전재고가 아주 크면(약 7억 이상) int 곱셈이 넘쳐 음수가 되어 과잉으로 잘못 판정된다
+        if (appliedSafetyStock > 0 && currentQuantity > (long) appliedSafetyStock * EXCESS_MULTIPLIER) {
             return EXCESS;
         }
         return NORMAL;

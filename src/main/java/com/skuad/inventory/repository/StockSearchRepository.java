@@ -20,7 +20,7 @@ import org.springframework.stereotype.Repository;
 /**
  * 재고 목록·상단 지표 조회 (ST-API-01·02). 적용 안전재고·상태·안전재고 대비를 SQL에서 계산해 그 값으로 거르고 정렬해야 해서
  * JPA 대신 SQL로 쓴다. 정렬 칼럼·방향은 아래 표에 있는 값만 SQL에 넣는다(요청 값을 그대로 넣지 않음).
- * 상태 규칙은 StockStatus와 같다(F-05 과잉 = 적용 안전재고 × 3 초과).
+ * 상태 규칙은 StockStatus와 같다(F-05 과잉 = 적용 안전재고 × 3 초과, 곱셈은 넘치지 않게 bigint로).
  */
 @Repository
 @RequiredArgsConstructor
@@ -43,7 +43,7 @@ public class StockSearchRepository {
                 SELECT scoped.*,
                        CASE WHEN current_qty = 0 THEN 'OUT'
                             WHEN current_qty < applied_safety THEN 'SHORTAGE'
-                            WHEN applied_safety > 0 AND current_qty > applied_safety * %d THEN 'EXCESS'
+                            WHEN applied_safety > 0 AND current_qty > applied_safety::bigint * %d THEN 'EXCESS'
                             ELSE 'NORMAL' END AS status
                 FROM scoped
             )
@@ -66,14 +66,21 @@ public class StockSearchRepository {
     private final NamedParameterJdbcTemplate jdbcTemplate;
 
     /**
+     * 조회할 창고 범위.
+     * @param warehouseCodes null이면 모든 창고, 아니면 그 창고들만
+     * @param activeOnly 활성 창고만(창고를 직접 고르지 않은 기본 조회). 직접 고르면 비활성 창고도 보인다
+     */
+    public record Scope(List<String> warehouseCodes, boolean activeOnly) {
+    }
+
+    /**
      * 재고 목록 한 페이지와 전체 건수.
-     * @param warehouseCodes null이면 활성 창고 전체, 아니면 그 창고들만(비활성 창고도 직접 고르면 보임)
      * @param statuses null이면 전체
      */
-    public Page search(List<String> warehouseCodes, String keyword, List<StockStatus> statuses,
+    public Page search(Scope scope, String keyword, List<StockStatus> statuses,
                        String sort, String direction, int size, long offset) {
         MapSqlParameterSource params = new MapSqlParameterSource();
-        String graded = graded(scopeAndKeyword(warehouseCodes, keyword, params));
+        String graded = graded(scopeAndKeyword(scope, keyword, params));
         String statusFilter = "";
         if (statuses != null) {
             statusFilter = " WHERE status IN (:statuses)";
@@ -90,9 +97,9 @@ public class StockSearchRepository {
     }
 
     /** 상단 지표: 범위 전체(검색·필터 없음)의 고유 SKU·부족 행·없음 행, 그리고 최근 7일 조정 건수 */
-    public StockSummaryResponse summarize(List<String> warehouseCodes) {
+    public StockSummaryResponse summarize(Scope scope) {
         MapSqlParameterSource params = new MapSqlParameterSource();
-        String graded = graded(scopeAndKeyword(warehouseCodes, null, params));
+        String graded = graded(scopeAndKeyword(scope, null, params));
         StockSummaryResponse counts = jdbcTemplate.queryForObject(graded + """
                 SELECT count(DISTINCT sku) AS total_sku,
                        count(*) FILTER (WHERE status = 'SHORTAGE') AS shortage,
@@ -101,7 +108,7 @@ public class StockSearchRepository {
                 rs.getLong("total_sku"), rs.getLong("shortage"), rs.getLong("out_of_stock"), 0));
         Long adjustments = jdbcTemplate.queryForObject("""
                 SELECT count(*) FROM stock_adjustment a JOIN warehouse w ON w.id = a.warehouse_id
-                WHERE a.created_at >= now() - INTERVAL '7 days'""" + " AND " + scope(warehouseCodes),
+                WHERE a.created_at >= now() - INTERVAL '7 days'""" + " AND " + condition(scope),
                 params, Long.class);
         return new StockSummaryResponse(counts.totalSkuCount(), counts.shortageCount(), counts.outOfStockCount(),
                 adjustments == null ? 0 : adjustments);
@@ -115,11 +122,11 @@ public class StockSearchRepository {
     }
 
     /** 범위(창고) + 검색어 조건. 값은 모두 바인드 변수로 넘긴다 */
-    private static String scopeAndKeyword(List<String> warehouseCodes, String keyword, MapSqlParameterSource params) {
-        if (warehouseCodes != null) {
-            params.addValue("warehouseCodes", warehouseCodes);
+    private static String scopeAndKeyword(Scope scope, String keyword, MapSqlParameterSource params) {
+        if (scope.warehouseCodes() != null) {
+            params.addValue("warehouseCodes", scope.warehouseCodes());
         }
-        String condition = scope(warehouseCodes);
+        String condition = condition(scope);
         if (keyword != null) {
             // 부품명은 대소문자 무시, SKU는 대문자로 저장되므로 검색어를 대문자로. %·_·\는 글자 그대로(이스케이프)
             String escaped = keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
@@ -130,9 +137,10 @@ public class StockSearchRepository {
         return condition;
     }
 
-    /** 창고를 고르지 않으면 활성 창고 전체(폐점 지점의 빈 재고 행이 "없음"으로 잡히지 않게), 고르면 그 창고들 */
-    private static String scope(List<String> warehouseCodes) {
-        return (warehouseCodes == null) ? "w.active" : "w.code IN (:warehouseCodes)";
+    /** 기본 조회는 활성 창고만(폐점 지점의 빈 재고 행이 "없음"으로 잡히지 않게), 창고를 직접 고르면 그 창고들 */
+    private static String condition(Scope scope) {
+        String condition = (scope.warehouseCodes() == null) ? "TRUE" : "w.code IN (:warehouseCodes)";
+        return scope.activeOnly() ? condition + " AND w.active" : condition;
     }
 
     private static StockListItemResponse toRow(ResultSet rs) throws SQLException {

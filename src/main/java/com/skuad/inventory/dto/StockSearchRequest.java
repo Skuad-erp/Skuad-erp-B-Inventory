@@ -26,7 +26,8 @@ public record StockSearchRequest(
         @Size(max = 100, message = "100개 이하로 보내 주세요.")
         List<String> warehouseCodes,
 
-        @Pattern(regexp = "(OUT|SHORTAGE|NORMAL|EXCESS)(,(OUT|SHORTAGE|NORMAL|EXCESS))*",
+        // 반복을 possessive(*+)로: 되돌아갈 자리를 쌓지 않아 아주 긴 입력(OUT를 1,536번 이어 붙인 6,143자)에서도 스택이 넘치지 않는다(PR #25 리뷰)
+        @Pattern(regexp = "(?:OUT|SHORTAGE|NORMAL|EXCESS)(?:,(?:OUT|SHORTAGE|NORMAL|EXCESS))*+",
                 message = "OUT, SHORTAGE, NORMAL, EXCESS 중에서 골라 주세요.")
         String status,
 

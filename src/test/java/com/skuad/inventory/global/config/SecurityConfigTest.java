@@ -332,7 +332,17 @@ class SecurityConfigTest {
                     .andExpect(status().isNotFound())
                     .andExpect(jsonPath("$.error.code").value("WAREHOUSE_NOT_FOUND"))
                     .andExpect(jsonPath("$.error.details.warehouseCode").value("WH-BR-002"));
+
+            // 자기 지점이 비활성이면 기본 조회에서는 빠지고, 직접 고르면 보인다(PR #25 리뷰)
+            jdbcTemplate.update("UPDATE warehouse SET active = false WHERE code = 'WH-BR-001'");
+            mockMvc.perform(get("/api/stocks").header(HttpHeaders.AUTHORIZATION, branch))
+                    .andExpect(jsonPath("$.data.totalCount").value(0));
+            mockMvc.perform(get("/api/stocks/summary").header(HttpHeaders.AUTHORIZATION, branch))
+                    .andExpect(jsonPath("$.data.outOfStockCount").value(0));
+            mockMvc.perform(get("/api/stocks").param("warehouseCodes", "WH-BR-001").header(HttpHeaders.AUTHORIZATION, branch))
+                    .andExpect(jsonPath("$.data.totalCount").value(1));
         } finally {
+            jdbcTemplate.update("UPDATE warehouse SET active = true WHERE code = 'WH-BR-001'");
             jdbcTemplate.update("DELETE FROM stock WHERE sku = 'BRK-PAD-FR-001' AND warehouse_id IN "
                     + "(SELECT id FROM warehouse WHERE code IN ('WH-BR-001', 'WH-BR-002'))");
         }
