@@ -36,6 +36,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
 import org.springframework.security.oauth2.jwt.JwsHeader;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
@@ -72,6 +73,9 @@ class SecurityConfigTest {
 
     @Autowired
     MockMvc mockMvc;
+
+    @Autowired
+    JdbcTemplate jdbcTemplate;
 
     // ===== 공개 경로 =====
 
@@ -239,12 +243,12 @@ class SecurityConfigTest {
 
     @Test
     void 목록에_없는_경로는_막힌다() throws Exception {
-        mockMvc.perform(get("/api/stocks"))
+        mockMvc.perform(get("/api/not-defined"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.error.code").value("AUTH_ACCESS_TOKEN_INVALID"));
         mockMvc.perform(get("/actuator/info")).andExpect(status().isUnauthorized());
-        // 아직 없는 사용자 API는 맞는 사용자 토큰이어도 403
-        mockMvc.perform(get("/api/stocks").header(HttpHeaders.AUTHORIZATION,
+        // 규칙에 없는 사용자 경로는 맞는 사용자 토큰이어도 403
+        mockMvc.perform(get("/api/not-defined").header(HttpHeaders.AUTHORIZATION,
                         bearer(userToken("HQ_MANAGER", "HQ", "ACTIVE", c -> { }))))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.error.code").value("AUTH_ACCESS_DENIED"));
@@ -297,6 +301,40 @@ class SecurityConfigTest {
                     .contentType(MediaType.APPLICATION_JSON).content("{}")));
             expectDenied(mockMvc.perform(patch("/api/warehouses/WH-BR-001/activation").header(HttpHeaders.AUTHORIZATION, bearer)
                     .contentType(MediaType.APPLICATION_JSON).content("{}")));
+        }
+    }
+
+    @Test
+    void 재고_목록과_상단_지표는_전원_지점은_자기_지점만() throws Exception {
+        // dev가 아니라 데모 재고가 없으므로 두 지점에 재고 행을 하나씩 넣고 끝나면 지운다(이 클래스는 롤백하지 않음)
+        String insert = """
+                INSERT INTO stock (warehouse_id, sku, current_qty, safety_stock)
+                SELECT id, 'BRK-PAD-FR-001', ?, 10 FROM warehouse WHERE code = ?""";
+        jdbcTemplate.update(insert, 0, "WH-BR-001");
+        jdbcTemplate.update(insert, 5, "WH-BR-002");
+        try {
+            for (String[] user : ALL_USERS) {
+                String bearer = bearer(userToken(user[0], user[1], "ACTIVE", c -> { }));
+                boolean headquarters = "HQ".equals(user[1]);
+                mockMvc.perform(get("/api/stocks").header(HttpHeaders.AUTHORIZATION, bearer))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.data.totalCount").value(headquarters ? 2 : 1));
+                mockMvc.perform(get("/api/stocks/summary").header(HttpHeaders.AUTHORIZATION, bearer))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.data.outOfStockCount").value(1))           // WH-BR-001의 0개 행
+                        .andExpect(jsonPath("$.data.shortageCount").value(headquarters ? 1 : 0));
+            }
+            String branch = bearer(userToken("BRANCH_STAFF", "WH-BR-001", "ACTIVE", c -> { }));
+            mockMvc.perform(get("/api/stocks").param("warehouseCodes", "WH-BR-001").header(HttpHeaders.AUTHORIZATION, branch))
+                    .andExpect(jsonPath("$.data.items[0].warehouseCode").value("WH-BR-001"));
+            // 다른 지점을 직접 고르면 존재를 숨기고 404
+            mockMvc.perform(get("/api/stocks").param("warehouseCodes", "WH-BR-001", "WH-BR-002").header(HttpHeaders.AUTHORIZATION, branch))
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.error.code").value("WAREHOUSE_NOT_FOUND"))
+                    .andExpect(jsonPath("$.error.details.warehouseCode").value("WH-BR-002"));
+        } finally {
+            jdbcTemplate.update("DELETE FROM stock WHERE sku = 'BRK-PAD-FR-001' AND warehouse_id IN "
+                    + "(SELECT id FROM warehouse WHERE code IN ('WH-BR-001', 'WH-BR-002'))");
         }
     }
 
