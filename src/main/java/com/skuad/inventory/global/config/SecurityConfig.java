@@ -10,8 +10,8 @@ import java.util.Map;
 import com.skuad.inventory.global.security.JwtSigningKeys;
 import com.skuad.inventory.global.security.SecurityExceptionHandler;
 import com.skuad.inventory.global.security.ServiceJwtValidator;
-import com.skuad.inventory.global.security.UserRole;
 import com.skuad.inventory.global.security.UserJwtValidator;
+import com.skuad.inventory.global.security.UserRole;
 import jakarta.servlet.DispatcherType;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -115,6 +115,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/warehouses", "/api/warehouses/*").access(activeUser())       // WH-API-02·03·06: 전원(선택 목록의 지점 범위는 서비스)
                         .requestMatchers(HttpMethod.POST, "/api/warehouses").access(activeRoles(UserRole.MANAGER))        // WH-API-01: 관리 권한
                         .requestMatchers(HttpMethod.PATCH, "/api/warehouses/*").access(activeRoles(UserRole.MANAGER))     // WH-API-04: 관리 권한
+                        .requestMatchers(HttpMethod.PATCH, "/api/warehouses/*/activation").access(activeRoles(UserRole.MANAGER)) // WH-API-05: 관리 권한
                         .anyRequest().denyAll())
                 .exceptionHandling(exceptions -> exceptions
                         .authenticationEntryPoint(handler)

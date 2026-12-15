@@ -7,6 +7,9 @@ import java.util.Objects;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+import com.skuad.inventory.client.SalesClient;
+import com.skuad.inventory.client.SalesClient.OutboundStatus;
+import com.skuad.inventory.client.SalesClient.SalesUnavailableException;
 import com.skuad.inventory.domain.Warehouse;
 import com.skuad.inventory.domain.WarehouseErrorCode;
 import com.skuad.inventory.domain.WarehouseType;
@@ -22,9 +25,12 @@ import com.skuad.inventory.global.response.ListResponse;
 import com.skuad.inventory.global.response.PageResponse;
 import com.skuad.inventory.global.security.LoginUser;
 import com.skuad.inventory.global.util.CodeNormalizer;
+import com.skuad.inventory.repository.StockRepository;
+import com.skuad.inventory.repository.WarehouseActivationLock;
 import com.skuad.inventory.repository.WarehouseRepository;
 import com.skuad.inventory.repository.WarehouseSpecifications;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
@@ -33,7 +39,8 @@ import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** 창고 관리 외부 API (WH-API-01·02·03·04·06, FR-WH-01~03). 내부 API 조회는 WarehouseQueryService */
+/** 창고 관리 외부 API (WH-API-01~06, FR-WH-01~04). 내부 API 조회는 WarehouseQueryService */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
@@ -43,6 +50,9 @@ public class WarehouseService {
     private static final String CODE_UNIQUE_CONSTRAINT = "uk_warehouse_code";
 
     private final WarehouseRepository warehouseRepository;
+    private final StockRepository stockRepository;
+    private final WarehouseActivationLock activationLock;
+    private final SalesClient salesClient;
 
     /** WH-API-02 창고 목록: 조건 검색 + 정렬 + 페이지. 담당 창고 이름은 한 번에 모아서 가져온다 */
     public PageResponse<WarehouseListItemResponse> search(WarehouseSearchRequest request) {
@@ -150,6 +160,83 @@ public class WarehouseService {
         } catch (ObjectOptimisticLockingFailureException e) {
             // 확인 뒤 저장 사이에 다른 수정이 먼저 커밋됨. 이 트랜잭션에선 최신 version을 알 수 없어 currentVersion 없이 409
             throw new BusinessException(WarehouseErrorCode.WAREHOUSE_VERSION_CONFLICT);
+        }
+    }
+
+    /**
+     * WH-API-05 창고 활성·비활성 전환(FR-WH-04). 이미 그 상태면 아무것도 바꾸지 않고 200.
+     * 1) 전환끼리는 advisory lock으로 한 번에 하나씩(WarehouseActivationLock)
+     * 2) 대상 창고 행은 FOR UPDATE: 같은 지점으로 가는 SO 출고(FOR SHARE)는 이 전환이 끝날 때까지 기다리고,
+     *    비활성화가 커밋되면 비활성 지점을 보고 거절된다(ERD 5.2)
+     */
+    @Transactional
+    public WarehouseDetailResponse changeActivation(String rawCode, boolean active) {
+        activationLock.lock();
+        Warehouse warehouse = warehouseRepository.findByCodeForUpdate(CodeNormalizer.normalize(rawCode))
+                .orElseThrow(() -> new BusinessException(WarehouseErrorCode.WAREHOUSE_NOT_FOUND));
+        if (warehouse.isActive() == active) {
+            return toDetail(warehouse);
+        }
+        if (active) {
+            checkReactivation(warehouse);
+        } else {
+            checkDeactivation(warehouse);
+        }
+        warehouse.changeActive(active);
+        return toDetail(warehouseRepository.saveAndFlush(warehouse));
+    }
+
+    /** 재활성화는 언제든 가능(FR-WH-04). 단 지점은 담당 본사 창고가 활성이어야 한다(ERD 5.3). 아니면 담당 창고를 먼저 바꾼다(WH-API-04) */
+    private void checkReactivation(Warehouse warehouse) {
+        if (warehouse.getType() != WarehouseType.BRANCH) {
+            return;
+        }
+        boolean activeHeadquarters = warehouseRepository.findByCode(warehouse.getSupplyWarehouseCode())
+                .filter(supply -> supply.getType() == WarehouseType.HQ && supply.isActive())
+                .isPresent();
+        if (!activeHeadquarters) {
+            throw new BusinessException(CommonErrorCode.VALIDATION_ERROR,
+                    Map.of("supplyWarehouseCode", "담당 본사 창고가 비활성입니다. 담당 창고를 먼저 바꿔 주세요."));
+        }
+    }
+
+    /**
+     * 비활성화 조건(FR-WH-04, D-10·D-23, DEC-106). 순서: 재고(Inventory 안) → 본사 창고 규칙 또는 Sales 출고 상태
+     * - 재고가 1개라도 남음 → 400 WAREHOUSE_HAS_STOCK
+     * - 본사 창고: 마지막 활성 본사 창고, 활성 지점의 담당 창고 → 400 WAREHOUSE_IN_USE_AS_SUPPLY (details.reason)
+     * - 지점: SO-API-11 도착 대기 주문 → 400 WAREHOUSE_HAS_SHIPPED_ORDERS,
+     *   출고 처리 중·결과 미확정 또는 Sales 확인 실패 → 409 WAREHOUSE_DEACTIVATION_PENDING (비활성화하지 않음, 공통 결정 8)
+     */
+    private void checkDeactivation(Warehouse warehouse) {
+        String code = warehouse.getCode();
+        if (stockRepository.existsByWarehouseIdAndCurrentQuantityGreaterThan(warehouse.getId(), 0)) {
+            throw new BusinessException(WarehouseErrorCode.WAREHOUSE_HAS_STOCK, Map.of("warehouseCode", code));
+        }
+        if (warehouse.getType() == WarehouseType.HQ) {
+            if (warehouseRepository.countByTypeAndActiveTrue(WarehouseType.HQ) <= 1) {
+                throw new BusinessException(WarehouseErrorCode.WAREHOUSE_IN_USE_AS_SUPPLY,
+                        Map.of("warehouseCode", code, "reason", "LAST_ACTIVE_HQ"));
+            }
+            if (warehouseRepository.existsBySupplyWarehouseCodeAndActiveTrue(code)) {
+                throw new BusinessException(WarehouseErrorCode.WAREHOUSE_IN_USE_AS_SUPPLY,
+                        Map.of("warehouseCode", code, "reason", "SUPPLYING_ACTIVE_BRANCH"));
+            }
+            return;
+        }
+        OutboundStatus status;
+        try {
+            status = salesClient.getOutboundStatus(code);
+        } catch (SalesUnavailableException e) {
+            log.warn("지점 비활성화 보류: Sales 출고 상태 확인 실패 warehouseCode={}", code, e);
+            throw new BusinessException(WarehouseErrorCode.WAREHOUSE_DEACTIVATION_PENDING,
+                    Map.of("warehouseCode", code, "reason", "SALES_UNAVAILABLE"));
+        }
+        if (status.hasShippedOrders()) {
+            throw new BusinessException(WarehouseErrorCode.WAREHOUSE_HAS_SHIPPED_ORDERS, Map.of("warehouseCode", code));
+        }
+        if (status.hasUnresolvedShipment()) {
+            throw new BusinessException(WarehouseErrorCode.WAREHOUSE_DEACTIVATION_PENDING,
+                    Map.of("warehouseCode", code, "reason", "UNRESOLVED_SHIPMENT"));
         }
     }
 
