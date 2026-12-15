@@ -69,6 +69,32 @@ class SalesClientTest {
     }
 
     @Test
+    void 성공_표시와_어긋나거나_칸이_빠진_응답은_SalesUnavailableException() throws Exception {
+        // 하나라도 믿을 수 없으면 보류(409). 특히 칸이 빠졌을 때 false("주문 없음")로 읽어 비활성화하면 안 된다
+        List<String> bodies = List.of(
+                "{\"success\":true,\"data\":{\"hasShippedOrders\":false,\"hasUnresolvedShipment\":false},\"error\":{\"code\":\"X\"}}",
+                "{\"success\":true,\"data\":{\"hasShippedOrders\":false},\"error\":null}",
+                "{\"success\":true,\"data\":{\"hasUnresolvedShipment\":false},\"error\":null}",
+                "{\"success\":true,\"data\":null,\"error\":null}",
+                "{\"success\":false,\"data\":{\"hasShippedOrders\":false,\"hasUnresolvedShipment\":false},\"error\":null}");
+        AtomicReference<String> salesBody = new AtomicReference<>();
+        HttpServer server = httpServer();
+        server.createContext("/internal/oauth2/token", exchange ->
+                respond(exchange, 200, "{\"access_token\":\"service-token\",\"token_type\":\"Bearer\",\"expires_in\":300}"));
+        server.createContext("/internal/sales/warehouses/WH-BR-001/outbound-status", exchange ->
+                respond(exchange, 200, salesBody.get()));
+        String base = "http://127.0.0.1:" + server.getAddress().getPort();
+        SalesClient client = client(base + "/internal/oauth2/token", base);
+
+        for (String body : bodies) {
+            salesBody.set(body);
+            assertThatThrownBy(() -> client.getOutboundStatus("WH-BR-001"))
+                    .as(body)
+                    .isInstanceOf(SalesUnavailableException.class);
+        }
+    }
+
+    @Test
     void 토큰_주소가_응답하지_않으면_읽기_제한_시간_안에_SalesUnavailableException() throws Exception {
         // 연결은 받고 아무 응답도 하지 않는 서버: 제한 시간이 없으면 영원히 기다린다
         ServerSocket silent = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());

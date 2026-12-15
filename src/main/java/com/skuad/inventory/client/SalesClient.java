@@ -30,7 +30,7 @@ import org.springframework.web.client.RestClient;
 public class SalesClient {
 
     private static final String REGISTRATION_ID = "sales";
-    private static final ParameterizedTypeReference<ApiResponse<OutboundStatus>> OUTBOUND_STATUS_TYPE =
+    private static final ParameterizedTypeReference<ApiResponse<OutboundStatusBody>> OUTBOUND_STATUS_TYPE =
             new ParameterizedTypeReference<>() {
             };
 
@@ -69,6 +69,13 @@ public class SalesClient {
     public record OutboundStatus(boolean hasShippedOrders, boolean hasUnresolvedShipment) {
     }
 
+    /**
+     * SO-API-11 응답의 data 그대로. 칸을 Boolean으로 받아 빠진 칸을 알아챈다
+     * (boolean이면 빠진 칸이 false로 채워져 "주문 없음"으로 읽히고, 그대로 비활성화될 수 있다)
+     */
+    private record OutboundStatusBody(Boolean hasShippedOrders, Boolean hasUnresolvedShipment) {
+    }
+
     /** Sales 호출이 실패했거나 응답을 믿을 수 없음(토큰 발급 실패, 4xx·5xx, 타임아웃, 형식 오류) */
     public static class SalesUnavailableException extends RuntimeException {
         public SalesUnavailableException(String message, Throwable cause) {
@@ -79,15 +86,18 @@ public class SalesClient {
     /** SO-API-11 지점 출고 상태 확인 `GET /internal/sales/warehouses/{warehouseCode}/outbound-status` */
     public OutboundStatus getOutboundStatus(String warehouseCode) {
         try {
-            ApiResponse<OutboundStatus> response = restClient.get()
+            ApiResponse<OutboundStatusBody> response = restClient.get()
                     .uri("/internal/sales/warehouses/{warehouseCode}/outbound-status", warehouseCode)
                     .headers(headers -> headers.setBearerAuth(serviceToken()))
                     .retrieve()
                     .body(OUTBOUND_STATUS_TYPE);
-            if (response == null || !response.success() || response.data() == null) {
+            // 성공 표시·data·두 칸이 모두 있고 error가 없을 때만 믿는다. 하나라도 어긋나면 보류(비활성화하지 않음)
+            OutboundStatusBody data = (response == null) ? null : response.data();
+            if (response == null || !response.success() || response.error() != null || data == null
+                    || data.hasShippedOrders() == null || data.hasUnresolvedShipment() == null) {
                 throw new SalesUnavailableException("Sales 출고 상태 응답이 올바르지 않습니다.", null);
             }
-            return response.data();
+            return new OutboundStatus(data.hasShippedOrders(), data.hasUnresolvedShipment());
         } catch (SalesUnavailableException e) {
             throw e;
         } catch (RuntimeException e) {
