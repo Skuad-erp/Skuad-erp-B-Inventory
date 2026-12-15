@@ -275,7 +275,7 @@ class SecurityConfigTest {
     }
 
     @Test
-    void 창고_등록_수정은_관리_권한만() throws Exception {
+    void 창고_등록_수정_활성_전환은_관리_권한만() throws Exception {
         // 빈 본문: 권한을 통과하면 400(입력 검증), 막히면 403. DB는 바뀌지 않는다
         for (String role : List.of("ADMIN", "HQ_MANAGER")) {
             String bearer = bearer(userToken(role, "HQ", "ACTIVE", c -> { }));
@@ -285,12 +285,17 @@ class SecurityConfigTest {
             mockMvc.perform(patch("/api/warehouses/WH-BR-001").header(HttpHeaders.AUTHORIZATION, bearer)
                             .contentType(MediaType.APPLICATION_JSON).content("{}"))
                     .andExpect(status().isBadRequest());
+            mockMvc.perform(patch("/api/warehouses/WH-BR-001/activation").header(HttpHeaders.AUTHORIZATION, bearer)
+                            .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                    .andExpect(status().isBadRequest());
         }
         for (String[] user : new String[][]{{"HQ_STAFF", "HQ"}, {"BRANCH_MANAGER", "WH-BR-001"}, {"BRANCH_STAFF", "WH-BR-001"}}) {
             String bearer = bearer(userToken(user[0], user[1], "ACTIVE", c -> { }));
             expectDenied(mockMvc.perform(post("/api/warehouses").header(HttpHeaders.AUTHORIZATION, bearer)
                     .contentType(MediaType.APPLICATION_JSON).content("{}")));
             expectDenied(mockMvc.perform(patch("/api/warehouses/WH-BR-001").header(HttpHeaders.AUTHORIZATION, bearer)
+                    .contentType(MediaType.APPLICATION_JSON).content("{}")));
+            expectDenied(mockMvc.perform(patch("/api/warehouses/WH-BR-001/activation").header(HttpHeaders.AUTHORIZATION, bearer)
                     .contentType(MediaType.APPLICATION_JSON).content("{}")));
         }
     }
