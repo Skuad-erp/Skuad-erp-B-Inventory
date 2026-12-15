@@ -107,7 +107,8 @@ public class WarehouseService {
 
     /**
      * WH-API-04 창고 수정. 보낸 칸만 바꾼다. 코드·유형은 지금 값과 다르면 400 IMMUTABLE_FIELD(D-09),
-     * version이 다르면 409(화면에서 본 뒤 다른 사람이 수정함). 확인과 저장 사이에 다른 수정이 끼어들면 @Version이 막는다
+     * version이 다르면 409 + details.currentVersion(화면에서 본 뒤 다른 사람이 수정함).
+     * 확인과 저장 사이에 다른 수정이 끼어들면 @Version이 막고, 이때는 최신 값을 모르므로 currentVersion 없이 409
      */
     @Transactional
     public WarehouseDetailResponse update(String rawCode, WarehouseUpdateRequest request) {
@@ -147,7 +148,8 @@ public class WarehouseService {
         try {
             return toDetail(warehouseRepository.saveAndFlush(warehouse));
         } catch (ObjectOptimisticLockingFailureException e) {
-            throw versionConflict(warehouse);
+            // 확인 뒤 저장 사이에 다른 수정이 먼저 커밋됨. 이 트랜잭션에선 최신 version을 알 수 없어 currentVersion 없이 409
+            throw new BusinessException(WarehouseErrorCode.WAREHOUSE_VERSION_CONFLICT);
         }
     }
 

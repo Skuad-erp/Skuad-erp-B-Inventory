@@ -18,7 +18,7 @@ public enum WarehouseErrorCode implements ErrorCode {
     WAREHOUSE_TYPE_MISMATCH(HttpStatus.BAD_REQUEST, "처리 종류에 맞지 않는 창고 유형입니다."),
     /** 등록 시 이미 있는 창고 코드(FR-WH-01). 동시 등록도 DB 유일 제약 uk_warehouse_code로 같은 오류 */
     WAREHOUSE_CODE_DUPLICATED(HttpStatus.BAD_REQUEST, "이미 사용 중인 창고 코드입니다."),
-    /** 화면에서 본 version과 지금 version이 다름(FR-WH-03). details.currentVersion */
+    /** 화면에서 본 version과 지금 version이 다름(FR-WH-03). details.currentVersion(저장 직전 경합이면 없음). 화면은 최신 상세를 다시 불러온다 */
     WAREHOUSE_VERSION_CONFLICT(HttpStatus.CONFLICT, "다른 사용자가 먼저 수정했습니다. 최신 정보를 다시 불러와 주세요.");
 
     private final HttpStatus status;
