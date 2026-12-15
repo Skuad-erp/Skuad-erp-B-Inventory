@@ -70,12 +70,15 @@ class SalesClientTest {
 
     @Test
     void 성공_표시와_어긋나거나_칸이_빠진_응답은_SalesUnavailableException() throws Exception {
-        // 하나라도 믿을 수 없으면 보류(409). 특히 칸이 빠졌을 때 false("주문 없음")로 읽어 비활성화하면 안 된다
+        // 하나라도 믿을 수 없으면 보류(409). 특히 칸이 빠졌거나 0·"false"일 때 false("주문 없음")로 읽어 비활성화하면 안 된다
         List<String> bodies = List.of(
                 "{\"success\":true,\"data\":{\"hasShippedOrders\":false,\"hasUnresolvedShipment\":false},\"error\":{\"code\":\"X\"}}",
                 "{\"success\":true,\"data\":{\"hasShippedOrders\":false},\"error\":null}",
                 "{\"success\":true,\"data\":{\"hasUnresolvedShipment\":false},\"error\":null}",
                 "{\"success\":true,\"data\":null,\"error\":null}",
+                "{\"success\":true,\"data\":{\"hasShippedOrders\":0,\"hasUnresolvedShipment\":0},\"error\":null}",
+                "{\"success\":true,\"data\":{\"hasShippedOrders\":\"false\",\"hasUnresolvedShipment\":\"false\"},\"error\":null}",
+                "{\"success\":true,\"data\":{\"hasShippedOrders\":null,\"hasUnresolvedShipment\":false},\"error\":null}",
                 "{\"success\":false,\"data\":{\"hasShippedOrders\":false,\"hasUnresolvedShipment\":false},\"error\":null}");
         AtomicReference<String> salesBody = new AtomicReference<>();
         HttpServer server = httpServer();
