@@ -1,0 +1,154 @@
+package com.skuad.inventory.repository;
+
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+import com.skuad.inventory.domain.SafetyStockSource;
+import com.skuad.inventory.domain.StockStatus;
+import com.skuad.inventory.dto.StockListItemResponse;
+import com.skuad.inventory.dto.StockSummaryResponse;
+import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.stereotype.Repository;
+
+/**
+ * 재고 목록·상단 지표 조회 (ST-API-01·02). 적용 안전재고·상태·안전재고 대비를 SQL에서 계산해 그 값으로 거르고 정렬해야 해서
+ * JPA 대신 SQL로 쓴다. 정렬 칼럼·방향은 아래 표에 있는 값만 SQL에 넣는다(요청 값을 그대로 넣지 않음).
+ * 상태 규칙은 StockStatus와 같다(F-05 과잉 = 적용 안전재고 × 3 초과).
+ */
+@Repository
+@RequiredArgsConstructor
+public class StockSearchRepository {
+
+    private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
+
+    /** 조회 범위·검색어를 거친 행에 적용 안전재고·상태를 붙인다. %s = 범위·검색 조건 */
+    private static final String GRADED = """
+            WITH scoped AS (
+                SELECT s.sku, i.name AS item_name, i.category, i.active AS item_active,
+                       w.code AS warehouse_code, w.name AS warehouse_name, s.current_qty,
+                       COALESCE(s.safety_stock, i.default_safety_stock) AS applied_safety,
+                       (s.safety_stock IS NULL) AS item_default, s.location, s.last_adjusted_at
+                FROM stock s
+                JOIN warehouse w ON w.id = s.warehouse_id
+                JOIN item_snapshot i ON i.sku = s.sku
+                WHERE %s
+            ), graded AS (
+                SELECT scoped.*,
+                       CASE WHEN current_qty = 0 THEN 'OUT'
+                            WHEN current_qty < applied_safety THEN 'SHORTAGE'
+                            WHEN applied_safety > 0 AND current_qty > applied_safety * %d THEN 'EXCESS'
+                            ELSE 'NORMAL' END AS status
+                FROM scoped
+            )
+            """;
+
+    /** 정렬 값 → ORDER BY 앞부분. 방향(%1$s)이 들어가는 자리만 바뀐다. 뒤에는 항상 SKU → 창고 코드 오름차순(순서 고정) */
+    private static final Map<String, String> ORDER_BY = Map.of(
+            "name", "item_name %1$s",
+            "sku", "sku %1$s",
+            "warehouse", "warehouse_name %1$s",
+            "currentQuantity", "current_qty %1$s",
+            "safetyStock", "applied_safety %1$s",
+            // 현재고 ÷ 적용 안전재고. 안전재고 0인 행은 나눌 수 없어 방향과 무관하게 맨 뒤(DEC-94 E-1)
+            "safetyRatio", "(applied_safety = 0), current_qty::numeric / NULLIF(applied_safety, 0) %1$s",
+            // 없음 → 부족 → 정상 → 과잉 (StockStatus 선언 순서)
+            "status", "CASE status WHEN 'OUT' THEN 0 WHEN 'SHORTAGE' THEN 1 WHEN 'NORMAL' THEN 2 ELSE 3 END %1$s",
+            // 조정한 적 없는 행은 방향과 무관하게 맨 뒤
+            "lastAdjustedAt", "last_adjusted_at %1$s NULLS LAST");
+
+    private final NamedParameterJdbcTemplate jdbcTemplate;
+
+    /**
+     * 재고 목록 한 페이지와 전체 건수.
+     * @param warehouseCodes null이면 활성 창고 전체, 아니면 그 창고들만(비활성 창고도 직접 고르면 보임)
+     * @param statuses null이면 전체
+     */
+    public Page search(List<String> warehouseCodes, String keyword, List<StockStatus> statuses,
+                       String sort, String direction, int size, long offset) {
+        MapSqlParameterSource params = new MapSqlParameterSource();
+        String graded = graded(scopeAndKeyword(warehouseCodes, keyword, params));
+        String statusFilter = "";
+        if (statuses != null) {
+            statusFilter = " WHERE status IN (:statuses)";
+            params.addValue("statuses", statuses.stream().map(Enum::name).toList());
+        }
+        Long total = jdbcTemplate.queryForObject(graded + "SELECT count(*) FROM graded" + statusFilter, params, Long.class);
+        String order = String.format(ORDER_BY.get(sort), "desc".equals(direction) ? "DESC" : "ASC")
+                + ", sku ASC, warehouse_code ASC";
+        params.addValue("limit", size).addValue("offset", offset);
+        List<StockListItemResponse> rows = jdbcTemplate.query(
+                graded + "SELECT * FROM graded" + statusFilter + " ORDER BY " + order + " LIMIT :limit OFFSET :offset",
+                params, (rs, rowNum) -> toRow(rs));
+        return new Page(rows, total == null ? 0 : total);
+    }
+
+    /** 상단 지표: 범위 전체(검색·필터 없음)의 고유 SKU·부족 행·없음 행, 그리고 최근 7일 조정 건수 */
+    public StockSummaryResponse summarize(List<String> warehouseCodes) {
+        MapSqlParameterSource params = new MapSqlParameterSource();
+        String graded = graded(scopeAndKeyword(warehouseCodes, null, params));
+        StockSummaryResponse counts = jdbcTemplate.queryForObject(graded + """
+                SELECT count(DISTINCT sku) AS total_sku,
+                       count(*) FILTER (WHERE status = 'SHORTAGE') AS shortage,
+                       count(*) FILTER (WHERE status = 'OUT') AS out_of_stock
+                FROM graded""", params, (rs, rowNum) -> new StockSummaryResponse(
+                rs.getLong("total_sku"), rs.getLong("shortage"), rs.getLong("out_of_stock"), 0));
+        Long adjustments = jdbcTemplate.queryForObject("""
+                SELECT count(*) FROM stock_adjustment a JOIN warehouse w ON w.id = a.warehouse_id
+                WHERE a.created_at >= now() - INTERVAL '7 days'""" + " AND " + scope(warehouseCodes),
+                params, Long.class);
+        return new StockSummaryResponse(counts.totalSkuCount(), counts.shortageCount(), counts.outOfStockCount(),
+                adjustments == null ? 0 : adjustments);
+    }
+
+    public record Page(List<StockListItemResponse> rows, long totalCount) {
+    }
+
+    private static String graded(String condition) {
+        return String.format(GRADED, condition, StockStatus.EXCESS_MULTIPLIER);
+    }
+
+    /** 범위(창고) + 검색어 조건. 값은 모두 바인드 변수로 넘긴다 */
+    private static String scopeAndKeyword(List<String> warehouseCodes, String keyword, MapSqlParameterSource params) {
+        if (warehouseCodes != null) {
+            params.addValue("warehouseCodes", warehouseCodes);
+        }
+        String condition = scope(warehouseCodes);
+        if (keyword != null) {
+            // 부품명은 대소문자 무시, SKU는 대문자로 저장되므로 검색어를 대문자로. %·_·\는 글자 그대로(이스케이프)
+            String escaped = keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+            params.addValue("namePattern", "%" + escaped.toLowerCase(Locale.ROOT) + "%");
+            params.addValue("skuPattern", "%" + escaped.toUpperCase(Locale.ROOT) + "%");
+            condition += " AND (lower(i.name) LIKE :namePattern ESCAPE '\\' OR s.sku LIKE :skuPattern ESCAPE '\\')";
+        }
+        return condition;
+    }
+
+    /** 창고를 고르지 않으면 활성 창고 전체(폐점 지점의 빈 재고 행이 "없음"으로 잡히지 않게), 고르면 그 창고들 */
+    private static String scope(List<String> warehouseCodes) {
+        return (warehouseCodes == null) ? "w.active" : "w.code IN (:warehouseCodes)";
+    }
+
+    private static StockListItemResponse toRow(ResultSet rs) throws SQLException {
+        OffsetDateTime lastAdjusted = rs.getObject("last_adjusted_at", OffsetDateTime.class);
+        return new StockListItemResponse(
+                rs.getString("sku"),
+                rs.getString("item_name"),
+                rs.getString("category"),
+                rs.getBoolean("item_active"),
+                rs.getString("warehouse_code"),
+                rs.getString("warehouse_name"),
+                rs.getInt("current_qty"),
+                rs.getInt("applied_safety"),
+                rs.getBoolean("item_default") ? SafetyStockSource.ITEM_DEFAULT : SafetyStockSource.WAREHOUSE,
+                StockStatus.valueOf(rs.getString("status")),
+                rs.getString("location"),
+                lastAdjusted == null ? null : lastAdjusted.atZoneSameInstant(SEOUL).toOffsetDateTime());
+    }
+}
