@@ -2,6 +2,7 @@ package com.skuad.inventory.global.config;
 
 import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -238,15 +239,60 @@ class SecurityConfigTest {
 
     @Test
     void 목록에_없는_경로는_막힌다() throws Exception {
-        mockMvc.perform(get("/api/warehouses"))
+        mockMvc.perform(get("/api/stocks"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.error.code").value("AUTH_ACCESS_TOKEN_INVALID"));
         mockMvc.perform(get("/actuator/info")).andExpect(status().isUnauthorized());
         // 아직 없는 사용자 API는 맞는 사용자 토큰이어도 403
-        mockMvc.perform(get("/api/warehouses").header(HttpHeaders.AUTHORIZATION,
+        mockMvc.perform(get("/api/stocks").header(HttpHeaders.AUTHORIZATION,
                         bearer(userToken("HQ_MANAGER", "HQ", "ACTIVE", c -> { }))))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.error.code").value("AUTH_ACCESS_DENIED"));
+    }
+
+    @Test
+    void 창고_목록_상세는_ACTIVE인_모든_역할이_볼_수_있다() throws Exception {
+        for (String[] user : ALL_USERS) {
+            String bearer = bearer(userToken(user[0], user[1], "ACTIVE", c -> { }));
+            mockMvc.perform(get("/api/warehouses").header(HttpHeaders.AUTHORIZATION, bearer))
+                    .andExpect(status().isOk());
+            mockMvc.perform(get("/api/warehouses/WH-HQ-001").header(HttpHeaders.AUTHORIZATION, bearer))
+                    .andExpect(status().isOk());
+        }
+    }
+
+    @Test
+    void 창고_선택_목록은_본사는_전체_지점은_자기_지점만() throws Exception {
+        mockMvc.perform(get("/api/warehouses/options").header(HttpHeaders.AUTHORIZATION,
+                        bearer(userToken("HQ_STAFF", "HQ", "ACTIVE", c -> { }))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalCount").value(84));
+        mockMvc.perform(get("/api/warehouses/options").header(HttpHeaders.AUTHORIZATION,
+                        bearer(userToken("BRANCH_STAFF", "WH-BR-001", "ACTIVE", c -> { }))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalCount").value(1))
+                .andExpect(jsonPath("$.data.items[0].code").value("WH-BR-001"));
+    }
+
+    @Test
+    void 창고_등록_수정은_관리_권한만() throws Exception {
+        // 빈 본문: 권한을 통과하면 400(입력 검증), 막히면 403. DB는 바뀌지 않는다
+        for (String role : List.of("ADMIN", "HQ_MANAGER")) {
+            String bearer = bearer(userToken(role, "HQ", "ACTIVE", c -> { }));
+            mockMvc.perform(post("/api/warehouses").header(HttpHeaders.AUTHORIZATION, bearer)
+                            .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                    .andExpect(status().isBadRequest());
+            mockMvc.perform(patch("/api/warehouses/WH-BR-001").header(HttpHeaders.AUTHORIZATION, bearer)
+                            .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                    .andExpect(status().isBadRequest());
+        }
+        for (String[] user : new String[][]{{"HQ_STAFF", "HQ"}, {"BRANCH_MANAGER", "WH-BR-001"}, {"BRANCH_STAFF", "WH-BR-001"}}) {
+            String bearer = bearer(userToken(user[0], user[1], "ACTIVE", c -> { }));
+            expectDenied(mockMvc.perform(post("/api/warehouses").header(HttpHeaders.AUTHORIZATION, bearer)
+                    .contentType(MediaType.APPLICATION_JSON).content("{}")));
+            expectDenied(mockMvc.perform(patch("/api/warehouses/WH-BR-001").header(HttpHeaders.AUTHORIZATION, bearer)
+                    .contentType(MediaType.APPLICATION_JSON).content("{}")));
+        }
     }
 
     // ===== 도우미 =====
