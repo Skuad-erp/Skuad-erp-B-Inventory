@@ -116,7 +116,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/warehouses").access(activeRoles(UserRole.MANAGER))        // WH-API-01: 관리 권한
                         .requestMatchers(HttpMethod.PATCH, "/api/warehouses/*").access(activeRoles(UserRole.MANAGER))     // WH-API-04: 관리 권한
                         .requestMatchers(HttpMethod.PATCH, "/api/warehouses/*/activation").access(activeRoles(UserRole.MANAGER)) // WH-API-05: 관리 권한
-                        .requestMatchers(HttpMethod.GET, "/api/stocks", "/api/stocks/**").access(activeUser())             // ST-API-01·02: 전원(지점 범위는 서비스)
+                        .requestMatchers(HttpMethod.GET, "/api/stocks", "/api/stocks/**").access(activeUser())             // ST-API-01~04: 전원(지점 범위는 서비스)
+                        .requestMatchers(HttpMethod.PATCH, "/api/stocks/*/*/safety-stock").access(activeRoles(UserRole.MANAGER)) // ST-API-05: 관리 권한
                         .anyRequest().denyAll())
                 .exceptionHandling(exceptions -> exceptions
                         .authenticationEntryPoint(handler)

@@ -2,6 +2,7 @@ package com.skuad.inventory.repository;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 
 import com.skuad.inventory.domain.Stock;
 import jakarta.persistence.LockModeType;
@@ -14,6 +15,18 @@ import org.springframework.data.repository.query.Param;
 public interface StockRepository extends JpaRepository<Stock, Long> {
 
     List<Stock> findByWarehouseIdAndSkuIn(Long warehouseId, Collection<String> skus);
+
+    /** ST-API-04·05: (창고, SKU) 재고 행 */
+    Optional<Stock> findByWarehouseIdAndSku(Long warehouseId, String sku);
+
+    /**
+     * ST-API-05 창고별 안전재고 수정(FR-ST-06). null이면 창고별 값을 지우고 부품 기본값 사용.
+     * 재고 수량이 아니므로 version을 올리지 않는다(DEC-110: 올리면 같은 행을 조정하던 사람이 괜히 409를 받음).
+     * 엔티티 저장(@Version이 자동으로 올림) 대신 이 UPDATE 한 줄로 바꾼다
+     */
+    @Modifying
+    @Query(value = "UPDATE stock SET safety_stock = :safetyStock, updated_at = now() WHERE id = :id", nativeQuery = true)
+    int updateSafetyStock(@Param("id") Long id, @Param("safetyStock") Integer safetyStock);
 
     /** WH-API-05: 현재고가 1 이상인 재고 행이 있나(FR-WH-04 비활성화 조건) */
     boolean existsByWarehouseIdAndCurrentQuantityGreaterThan(Long warehouseId, int quantity);

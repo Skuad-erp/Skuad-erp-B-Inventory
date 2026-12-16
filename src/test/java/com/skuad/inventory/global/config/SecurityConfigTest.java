@@ -348,6 +348,50 @@ class SecurityConfigTest {
         }
     }
 
+    @Test
+    void 부품별_상세_단건은_지점이_자기_지점만_안전재고_수정은_관리_권한만() throws Exception {
+        String insert = """
+                INSERT INTO stock (warehouse_id, sku, current_qty, safety_stock)
+                SELECT id, 'BRK-PAD-FR-001', ?, 10 FROM warehouse WHERE code = ?""";
+        jdbcTemplate.update(insert, 3, "WH-BR-001");
+        jdbcTemplate.update(insert, 5, "WH-BR-002");
+        try {
+            String branch = bearer(userToken("BRANCH_STAFF", "WH-BR-001", "ACTIVE", c -> { }));
+            String headquarters = bearer(userToken("HQ_STAFF", "HQ", "ACTIVE", c -> { }));
+            // ST-API-03: 지점은 자기 지점 줄만, 자기 지점에 재고 행이 없는 부품은 404
+            mockMvc.perform(get("/api/stocks/items/BRK-PAD-FR-001").header(HttpHeaders.AUTHORIZATION, branch))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.warehouses.length()").value(1))
+                    .andExpect(jsonPath("$.data.warehouses[0].warehouseCode").value("WH-BR-001"));
+            mockMvc.perform(get("/api/stocks/items/BRK-PAD-FR-001").header(HttpHeaders.AUTHORIZATION, headquarters))
+                    .andExpect(jsonPath("$.data.warehouses.length()").value(2));
+            mockMvc.perform(get("/api/stocks/items/OIL-FLT-001").header(HttpHeaders.AUTHORIZATION, branch))
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.error.code").value("STOCK_NOT_FOUND"));
+            // ST-API-04: 다른 지점 창고는 404
+            mockMvc.perform(get("/api/stocks/WH-BR-001/BRK-PAD-FR-001").header(HttpHeaders.AUTHORIZATION, branch))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.currentQuantity").value(3));
+            mockMvc.perform(get("/api/stocks/WH-BR-002/BRK-PAD-FR-001").header(HttpHeaders.AUTHORIZATION, branch))
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.error.code").value("WAREHOUSE_NOT_FOUND"));
+            // ST-API-05: 관리 권한만. 빈 본문이라 권한을 통과하면 400, 막히면 403(DB는 안 바뀜)
+            for (String[] user : ALL_USERS) {
+                String bearer = bearer(userToken(user[0], user[1], "ACTIVE", c -> { }));
+                ResultActions result = mockMvc.perform(patch("/api/stocks/WH-BR-001/BRK-PAD-FR-001/safety-stock")
+                        .header(HttpHeaders.AUTHORIZATION, bearer).contentType(MediaType.APPLICATION_JSON).content("{}"));
+                if (user[0].equals("ADMIN") || user[0].equals("HQ_MANAGER")) {
+                    result.andExpect(status().isBadRequest());
+                } else {
+                    expectDenied(result);
+                }
+            }
+        } finally {
+            jdbcTemplate.update("DELETE FROM stock WHERE sku = 'BRK-PAD-FR-001' AND warehouse_id IN "
+                    + "(SELECT id FROM warehouse WHERE code IN ('WH-BR-001', 'WH-BR-002'))");
+        }
+    }
+
     // ===== 도우미 =====
 
     /** {역할, 소속 코드}: 시드 사용자 기준 (지점은 강남 WH-BR-001) */

@@ -9,7 +9,9 @@ public enum StockErrorCode implements ErrorCode {
     /** 재고 부족으로 전체 거부. 재고는 바뀌지 않는다. details.lines = 부족 라인 */
     STOCK_INSUFFICIENT(HttpStatus.CONFLICT, "재고가 부족합니다."),
     /** 같은 (주문번호, 처리 종류)가 다른 내용으로 이미 반영됨. 이번 요청은 미반영, 처음 요청은 반영된 상태 */
-    STOCK_CHANGE_KEY_MISMATCH(HttpStatus.UNPROCESSABLE_CONTENT, "같은 주문의 같은 처리가 다른 내용으로 이미 반영되었습니다.");
+    STOCK_CHANGE_KEY_MISMATCH(HttpStatus.UNPROCESSABLE_CONTENT, "같은 주문의 같은 처리가 다른 내용으로 이미 반영되었습니다."),
+    /** 부품별 재고 상세(ST-API-03)에서 없는 부품·조회 범위 밖, 안전재고 수정(ST-API-05)에서 재고 행 없음 (12/16 DEC-110) */
+    STOCK_NOT_FOUND(HttpStatus.NOT_FOUND, "재고 정보를 찾을 수 없습니다.");
 
     private final HttpStatus status;
     private final String message;
