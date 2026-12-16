@@ -8,8 +8,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
+import com.skuad.inventory.domain.MovementType;
 import com.skuad.inventory.domain.SafetyStockSource;
 import com.skuad.inventory.domain.StockStatus;
+import com.skuad.inventory.dto.RecentMovementResponse;
 import com.skuad.inventory.dto.StockListItemResponse;
 import com.skuad.inventory.dto.StockSummaryResponse;
 import lombok.RequiredArgsConstructor;
@@ -18,7 +20,7 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 /**
- * 재고 목록·상단 지표 조회 (ST-API-01·02). 적용 안전재고·상태·안전재고 대비를 SQL에서 계산해 그 값으로 거르고 정렬해야 해서
+ * 재고 목록·상단 지표·부품별 상세 조회 (ST-API-01·02·03). 적용 안전재고·상태·안전재고 대비를 SQL에서 계산해 그 값으로 거르고 정렬해야 해서
  * JPA 대신 SQL로 쓴다. 정렬 칼럼·방향은 아래 표에 있는 값만 SQL에 넣는다(요청 값을 그대로 넣지 않음).
  * 상태 규칙은 StockStatus와 같다(F-05 과잉 = 적용 안전재고 × 3 초과, 곱셈은 넘치지 않게 bigint로).
  */
@@ -112,6 +114,34 @@ public class StockSearchRepository {
                 params, Long.class);
         return new StockSummaryResponse(counts.totalSkuCount(), counts.shortageCount(), counts.outOfStockCount(),
                 adjustments == null ? 0 : adjustments);
+    }
+
+    /** ST-API-03 부품별 상세의 창고별 줄: 범위 안에서 이 SKU의 재고 행, 현재고 많은 순 → 창고 코드 (DEC-110) */
+    public List<StockListItemResponse> findBySku(Scope scope, String sku) {
+        MapSqlParameterSource params = new MapSqlParameterSource("sku", sku);
+        String graded = graded(scopeAndKeyword(scope, null, params) + " AND s.sku = :sku");
+        return jdbcTemplate.query(graded + "SELECT * FROM graded ORDER BY current_qty DESC, warehouse_code ASC",
+                params, (rs, rowNum) -> toRow(rs));
+    }
+
+    /** ST-API-03 최근 이동: 범위 안 창고에서 이 SKU의 이동 원장 최신순 limit건(같은 시각이면 나중에 쌓인 것 먼저) */
+    public List<RecentMovementResponse> findRecentMovements(Scope scope, String sku, int limit) {
+        MapSqlParameterSource params = new MapSqlParameterSource("sku", sku).addValue("limit", limit);
+        if (scope.warehouseCodes() != null) {
+            params.addValue("warehouseCodes", scope.warehouseCodes());
+        }
+        // delta = signed quantity change in inventory
+        String sql = "SELECT m.occurred_at, m.movement_type, m.delta, m.actor_name, w.code AS warehouse_code, w.name AS warehouse_name"
+                + " FROM stock_movement m JOIN warehouse w ON w.id = m.warehouse_id"
+                + " WHERE m.sku = :sku AND " + condition(scope)
+                + " ORDER BY m.occurred_at DESC, m.id DESC LIMIT :limit";
+        return jdbcTemplate.query(sql, params, (rs, rowNum) -> new RecentMovementResponse(
+                rs.getObject("occurred_at", OffsetDateTime.class).atZoneSameInstant(SEOUL).toOffsetDateTime(),
+                MovementType.valueOf(rs.getString("movement_type")),
+                rs.getInt("delta"),
+                rs.getString("actor_name"),
+                rs.getString("warehouse_code"),
+                rs.getString("warehouse_name")));
     }
 
     public record Page(List<StockListItemResponse> rows, long totalCount) {
