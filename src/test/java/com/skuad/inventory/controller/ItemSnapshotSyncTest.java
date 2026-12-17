@@ -173,6 +173,20 @@ class ItemSnapshotSyncTest {
     }
 
     @Test
+    void 요청하지_않은_SKU가_응답에_섞여_와도_그_사본은_바꾸지_않는다() throws Exception {
+        OffsetDateTime newer = OffsetDateTime.parse("2026-12-17T10:00:00+09:00");
+        given(itemClient.lookup(anyCollection())).willReturn(List.of(
+                new ItemData("NEW-PART-005", "새 부품 5", "엔진/오일", ItemUnit.EA, 5, true, newer),
+                new ItemData("ENG-OIL-5W30-1L", "요청 안 한 부품", "엔진/오일", ItemUnit.EA, 99, false, newer)));
+
+        receive("PO-2026-0105", "NEW-PART-005", 1).andExpect(status().isOk());
+
+        assertThat(snapshot("NEW-PART-005").get("name")).isEqualTo("새 부품 5");
+        assertThat(snapshot("ENG-OIL-5W30-1L").get("name")).isEqualTo("엔진오일 5W-30 1L");
+        assertThat(snapshot("ENG-OIL-5W30-1L").get("default_safety_stock")).isEqualTo(50);
+    }
+
+    @Test
     void 사본에_있는_SKU만이면_Item을_부르지_않는다() throws Exception {
         receive("PO-2026-0102", "RLY-12V-30A-01", 1).andExpect(status().isOk());
         verify(itemClient, never()).lookup(anyCollection());

@@ -30,7 +30,7 @@ import org.springframework.security.oauth2.core.ClientAuthenticationMethod;
 /**
  * ItemClient 단위 테스트(Spring 없이). 가짜 User/Auth 토큰 주소와 가짜 Item을 로컬 포트에 띄운다.
  * - 토큰은 scope item으로 받고, IT-API-08(POST /internal/items/lookup)·IT-API-09(GET /internal/items)에 붙인다
- * - 응답이 실패·형식 오류·값 빠짐이면 ItemUnavailableException(→ 재고 변경 503, 기동 맞춤은 경고만)
+ * - 응답이 실패·형식 오류·값 빠짐·사본 제약 위반(소수, 빈 값, 길이, SKU 형식)이면 ItemUnavailableException(→ 재고 변경 503, 기동 맞춤은 경고만)
  * 제한 시간(연결 3초·읽기 5초)은 SalesClient와 같은 ServiceCallSupport라 SalesClientTest에서 본다
  */
 class ItemClientTest {
@@ -110,7 +110,13 @@ class ItemClientTest {
                 "{\"success\":true,\"data\":{\"items\":[" + ITEM_JSON.replace("\"unit\":\"EA\"", "\"unit\":\"PCS\"")
                         + "],\"missingSkus\":[]},\"error\":null}",
                 "{\"success\":true,\"data\":{\"items\":[" + ITEM_JSON.replace("50", "-1")
-                        + "],\"missingSkus\":[]},\"error\":null}");
+                        + "],\"missingSkus\":[]},\"error\":null}",
+                // 사본 제약에 맞지 않는 값: 소수 안전재고(1로 잘라 받지 않음), 빈 이름, 이름 101자·분류 51자, SKU 형식
+                lookupBody(ITEM_JSON.replace("\"defaultSafetyStock\":50", "\"defaultSafetyStock\":1.5")),
+                lookupBody(ITEM_JSON.replace("\"name\":\"엔진오일 5W-30 1L\"", "\"name\":\"  \"")),
+                lookupBody(ITEM_JSON.replace("\"name\":\"엔진오일 5W-30 1L\"", "\"name\":\"" + "가".repeat(101) + "\"")),
+                lookupBody(ITEM_JSON.replace("\"category\":\"엔진/오일\"", "\"category\":\"" + "나".repeat(51) + "\"")),
+                lookupBody(ITEM_JSON.replace("\"sku\":\"ENG-OIL-5W30-1L\"", "\"sku\":\"eng oil\"")));
         AtomicReference<String> itemBody = new AtomicReference<>();
         AtomicReference<Integer> itemStatus = new AtomicReference<>(200);
         HttpServer server = httpServer();
@@ -133,6 +139,23 @@ class ItemClientTest {
     }
 
     @Test
+    void 이름_100자_분류_50자_정수_안전재고는_그대로_받는다() throws Exception {
+        HttpServer server = httpServer();
+        server.createContext("/internal/oauth2/token", exchange ->
+                respond(exchange, 200, "{\"access_token\":\"service-token\",\"token_type\":\"Bearer\",\"expires_in\":300}"));
+        server.createContext("/internal/items/lookup", exchange -> respond(exchange, 200, lookupBody(ITEM_JSON
+                .replace("\"name\":\"엔진오일 5W-30 1L\"", "\"name\":\"" + "가".repeat(100) + "\"")
+                .replace("\"category\":\"엔진/오일\"", "\"category\":\"" + "나".repeat(50) + "\""))));
+        String base = "http://127.0.0.1:" + server.getAddress().getPort();
+
+        List<ItemData> items = client(base).lookup(List.of("ENG-OIL-5W30-1L"));
+
+        assertThat(items.get(0).name()).hasSize(100);
+        assertThat(items.get(0).category()).hasSize(50);
+        assertThat(items.get(0).defaultSafetyStock()).isEqualTo(50);
+    }
+
+    @Test
     void 전체_목록에_페이지_정보가_빠지면_ItemUnavailableException() throws Exception {
         HttpServer server = httpServer();
         server.createContext("/internal/oauth2/token", exchange ->
@@ -152,6 +175,10 @@ class ItemClientTest {
 
         assertThatThrownBy(() -> client(base).lookup(List.of("ENG-OIL-5W30-1L")))
                 .isInstanceOf(ItemUnavailableException.class);
+    }
+
+    private static String lookupBody(String itemJson) {
+        return "{\"success\":true,\"data\":{\"items\":[" + itemJson + "],\"missingSkus\":[]},\"error\":null}";
     }
 
     private HttpServer httpServer() throws IOException {
