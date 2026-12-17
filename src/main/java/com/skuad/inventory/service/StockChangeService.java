@@ -16,7 +16,6 @@ import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
-import com.skuad.inventory.domain.ItemErrorCode;
 import com.skuad.inventory.domain.ItemSnapshot;
 import com.skuad.inventory.domain.Stock;
 import com.skuad.inventory.domain.StockChange;
@@ -63,6 +62,7 @@ public class StockChangeService {
     private final StockChangeRepository stockChangeRepository;
     private final WarehouseRepository warehouseRepository;
     private final ItemSnapshotRepository itemSnapshotRepository;
+    private final ItemSnapshotService itemSnapshotService;
     private final StockRepository stockRepository;
     private final StockMovementRepository stockMovementRepository;
 
@@ -176,14 +176,17 @@ public class StockChangeService {
         return warehouse;
     }
 
-    /** 부품 사본에 없는 SKU는 404 (v0. 사본이 없을 때 Item에서 채우기(FR-IF-07)는 사본 수신 이슈에서) */
+    /**
+     * 부품 사본에 없는 SKU는 Item 원본(IT-API-08)에서 채운다(FR-IF-07, DEC-113).
+     * Item에도 없으면 404 ITEM_NOT_FOUND, Item을 부를 수 없으면 503 ITEM_SERVICE_UNAVAILABLE(둘 다 재고 안 바뀜)
+     */
     private void requireSnapshots(Set<String> skus) {
         Set<String> found = itemSnapshotRepository.findAllById(skus).stream()
                 .map(ItemSnapshot::getSku)
                 .collect(Collectors.toSet());
         List<String> missing = skus.stream().filter(sku -> !found.contains(sku)).sorted().toList();
         if (!missing.isEmpty()) {
-            throw new BusinessException(ItemErrorCode.ITEM_NOT_FOUND, Map.of("skus", missing));
+            itemSnapshotService.fillMissing(missing);
         }
     }
 

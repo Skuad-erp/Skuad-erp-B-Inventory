@@ -1,23 +1,12 @@
 package com.skuad.inventory.client;
 
-import java.net.http.HttpClient;
-import java.time.Duration;
-
 import com.skuad.inventory.global.response.ApiResponse;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.ParameterizedTypeReference;
-import org.springframework.http.HttpStatusCode;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
-import org.springframework.http.converter.FormHttpMessageConverter;
 import org.springframework.security.oauth2.client.AuthorizedClientServiceOAuth2AuthorizedClientManager;
-import org.springframework.security.oauth2.client.OAuth2AuthorizeRequest;
-import org.springframework.security.oauth2.client.OAuth2AuthorizedClient;
-import org.springframework.security.oauth2.client.OAuth2AuthorizedClientProviderBuilder;
 import org.springframework.security.oauth2.client.OAuth2AuthorizedClientService;
-import org.springframework.security.oauth2.client.endpoint.RestClientClientCredentialsTokenResponseClient;
-import org.springframework.security.oauth2.client.http.OAuth2ErrorResponseErrorHandler;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
-import org.springframework.security.oauth2.core.http.converter.OAuth2AccessTokenResponseHttpMessageConverter;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import tools.jackson.databind.JsonNode;
@@ -42,26 +31,8 @@ public class SalesClient {
     public SalesClient(ClientRegistrationRepository registrations, OAuth2AuthorizedClientService authorizedClients,
                        @Value("${spring.security.oauth2.client.registration.sales.client-id}") String clientId,
                        @Value("${inventory.sales.base-url}") String baseUrl) {
-        HttpClient httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
-        JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
-        requestFactory.setReadTimeout(Duration.ofSeconds(5));
-
-        // 토큰 발급 요청에도 같은 제한 시간을 건다(기본 토큰 client에는 제한이 없어, User/Auth가 응답하지 않으면 잠금을 쥔 채 계속 기다림).
-        // 토큰 응답을 읽는 변환기·오류 처리기는 Spring Security 기본 토큰 client와 같은 구성
-        OAuth2ErrorResponseErrorHandler tokenErrorHandler = new OAuth2ErrorResponseErrorHandler();
-        RestClientClientCredentialsTokenResponseClient tokenClient = new RestClientClientCredentialsTokenResponseClient();
-        tokenClient.setRestClient(RestClient.builder()
-                .requestFactory(requestFactory)
-                .configureMessageConverters(converters -> converters
-                        .addCustomConverter(new FormHttpMessageConverter())
-                        .addCustomConverter(new OAuth2AccessTokenResponseHttpMessageConverter()))
-                .defaultStatusHandler(HttpStatusCode::isError,
-                        (request, response) -> tokenErrorHandler.handleError(request.getURI(), request.getMethod(), response))
-                .build());
-        this.tokenManager = new AuthorizedClientServiceOAuth2AuthorizedClientManager(registrations, authorizedClients);
-        this.tokenManager.setAuthorizedClientProvider(OAuth2AuthorizedClientProviderBuilder.builder()
-                .clientCredentials(credentials -> credentials.accessTokenResponseClient(tokenClient))
-                .build());
+        JdkClientHttpRequestFactory requestFactory = ServiceCallSupport.requestFactory();
+        this.tokenManager = ServiceCallSupport.tokenManager(registrations, authorizedClients, requestFactory);
         this.clientId = clientId;
         this.restClient = RestClient.builder().baseUrl(baseUrl).requestFactory(requestFactory).build();
     }
@@ -114,11 +85,6 @@ public class SalesClient {
     }
 
     private String serviceToken() {
-        OAuth2AuthorizedClient client = tokenManager.authorize(
-                OAuth2AuthorizeRequest.withClientRegistrationId(REGISTRATION_ID).principal(clientId).build());
-        if (client == null) {
-            throw new IllegalStateException("Sales 호출용 서비스 토큰을 발급할 수 없습니다.");
-        }
-        return client.getAccessToken().getTokenValue();
+        return ServiceCallSupport.serviceToken(tokenManager, REGISTRATION_ID, clientId);
     }
 }
