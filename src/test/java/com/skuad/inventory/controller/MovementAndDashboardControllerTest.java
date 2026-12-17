@@ -10,11 +10,16 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 
+import com.jayway.jsonpath.JsonPath;
 import com.skuad.inventory.TestcontainersConfiguration;
 import com.skuad.inventory.dto.MovementListItemResponse;
 import com.skuad.inventory.dto.MovementSearchRequest;
@@ -31,7 +36,6 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -175,17 +179,13 @@ class MovementAndDashboardControllerTest {
 
     @Test
     void 대시보드는_부족_없음_조정_건수와_최근_7일_활동() throws Exception {
-        String today = LocalDate.now(SEOUL).toString();
         mockMvc.perform(get("/api/inventory/dashboard"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.shortageCount").value(110))
                 .andExpect(jsonPath("$.data.outOfStockCount").value(49))
                 .andExpect(jsonPath("$.data.recentAdjustmentCount").value(0))
-                .andExpect(jsonPath("$.data.daily", hasSize(7)))
-                .andExpect(jsonPath("$.data.daily[0].date").value(LocalDate.now(SEOUL).minusDays(6).toString()))
-                .andExpect(jsonPath("$.data.daily[6].date").value(today))
-                .andExpect(jsonPath("$.data.daily[6].inboundQuantity").value(0))   // 시드 초기 재고는 조정 유형이라 입고가 아님
                 .andExpect(jsonPath("$.data.asOf").value(org.hamcrest.Matchers.endsWith("+09:00")));
+        assertThat(dailyByDate().values()).allSatisfy(day -> assertThat(day[0]).isZero());   // 시드 초기 재고는 조정 유형이라 입고가 아님
 
         receive("PO-2026-0971", 5);
         jdbcTemplate.update("""
@@ -194,10 +194,12 @@ class MovementAndDashboardControllerTest {
                 SELECT 'ADJ-2026-0001', id, 'BRK-PAD-FR-001', 'INCREASE', 1, 18, 19, 'RETURNED', 'HQ002', '박철수'
                 FROM warehouse WHERE code = 'WH-HQ-001'""");
         mockMvc.perform(get("/api/inventory/dashboard"))
-                .andExpect(jsonPath("$.data.recentAdjustmentCount").value(1))
-                .andExpect(jsonPath("$.data.daily[6].inboundQuantity").value(5))
-                .andExpect(jsonPath("$.data.daily[6].outboundQuantity").value(0))
-                .andExpect(jsonPath("$.data.daily[6].adjustmentCount").value(1));
+                .andExpect(jsonPath("$.data.recentAdjustmentCount").value(1));
+        // 입고·조정은 DB 시각(트랜잭션 시작 시각, 둘이 같음)으로 남으니 그 서울 날짜 칸을 본다
+        LocalDate recorded = jdbcTemplate.queryForObject("""
+                SELECT (occurred_at AT TIME ZONE 'Asia/Seoul')::date FROM stock_movement WHERE source_no = 'PO-2026-0971'""",
+                LocalDate.class);
+        assertThat(dailyByDate().get(recorded)).containsExactly(5, 0, 1);
     }
 
     @Test
@@ -215,15 +217,36 @@ class MovementAndDashboardControllerTest {
                 SELECT 'ADJ-2026-0002', id, 'BRK-PAD-FR-001', 'INCREASE', 1, 18, 19, 'RETURNED', 'HQ002', '박철수', ?
                 FROM warehouse WHERE code = 'WH-HQ-001'""", seoul(today.minusDays(5).atTime(11, 0)));
 
-        long[][] expected = {   // 오래된 날부터 {입고, 출고, 조정}
-                {0, 0, 0}, {0, 0, 1}, {4, 0, 0}, {0, 2, 0}, {7, 0, 0}, {0, 3, 0}, {0, 0, 0}};
-        ResultActions result = mockMvc.perform(get("/api/inventory/dashboard"));
-        for (int i = 0; i < expected.length; i++) {
-            result.andExpect(jsonPath("$.data.daily[" + i + "].date").value(today.minusDays(6 - i).toString()))
-                    .andExpect(jsonPath("$.data.daily[" + i + "].inboundQuantity").value(expected[i][0]))
-                    .andExpect(jsonPath("$.data.daily[" + i + "].outboundQuantity").value(expected[i][1]))
-                    .andExpect(jsonPath("$.data.daily[" + i + "].adjustmentCount").value(expected[i][2]));
+        // 넣은 날 → {입고, 출고, 조정}. 응답 칸은 날짜로 맞춰 본다(테스트가 서울 자정을 넘겨 돌아도 기준일이 함께 밀려 맞음, PR #29 리뷰)
+        Map<LocalDate, long[]> inserted = Map.of(
+                today.minusDays(5), new long[]{0, 0, 1},
+                today.minusDays(4), new long[]{4, 0, 0},
+                today.minusDays(3), new long[]{0, 2, 0},
+                today.minusDays(2), new long[]{7, 0, 0},
+                today.minusDays(1), new long[]{0, 3, 0});
+        dailyByDate().forEach((date, values) ->
+                assertThat(values).as(date.toString()).containsExactly(inserted.getOrDefault(date, new long[3])));
+    }
+
+    /**
+     * 대시보드를 한 번 불러 일별 칸을 날짜 → {입고, 출고, 조정}으로. 기준일은 응답의 asOf 날짜(API가 쓴 시각)라
+     * 테스트의 "오늘"과 어긋나도 틀리지 않는다. 7칸이 asOf 날짜로 끝나는 연속된 날짜인지도 확인한다
+     */
+    private Map<LocalDate, long[]> dailyByDate() throws Exception {
+        String json = mockMvc.perform(get("/api/inventory/dashboard")).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        LocalDate asOfDate = OffsetDateTime.parse(JsonPath.<String>read(json, "$.data.asOf")).toLocalDate();
+        List<Map<String, Object>> daily = JsonPath.read(json, "$.data.daily");
+        assertThat(daily).hasSize(7);
+        Map<LocalDate, long[]> byDate = new LinkedHashMap<>();
+        for (int i = 0; i < daily.size(); i++) {
+            Map<String, Object> day = daily.get(i);
+            LocalDate date = LocalDate.parse((String) day.get("date"));
+            assertThat(date).isEqualTo(asOfDate.minusDays(6 - i));
+            byDate.put(date, new long[]{((Number) day.get("inboundQuantity")).longValue(),
+                    ((Number) day.get("outboundQuantity")).longValue(), ((Number) day.get("adjustmentCount")).longValue()});
         }
+        return byDate;
     }
 
     /**
