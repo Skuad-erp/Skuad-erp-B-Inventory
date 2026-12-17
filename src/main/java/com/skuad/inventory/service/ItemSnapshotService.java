@@ -50,7 +50,8 @@ public class ItemSnapshotService {
 
     /**
      * 재고 변경 때 사본에 없는 SKU를 Item 원본(IT-API-08)에서 채운다(호출한 트랜잭션 안에서).
-     * Item에도 없는 SKU는 404 ITEM_NOT_FOUND, Item을 부를 수 없으면 503 ITEM_SERVICE_UNAVAILABLE(재고 안 바뀜, 07 게시본)
+     * Item에도 없는 SKU는 404 ITEM_NOT_FOUND, Item을 부를 수 없으면 503 ITEM_SERVICE_UNAVAILABLE(재고 안 바뀜, 07 게시본).
+     * 요청하지 않은 SKU가 응답에 섞여 와도 저장하지 않는다(이 재고 변경과 상관없는 사본이 함께 바뀌지 않게, PR #31 리뷰)
      */
     public void fillMissing(Collection<String> missingSkus) {
         List<ItemData> found;
@@ -60,8 +61,10 @@ public class ItemSnapshotService {
             log.warn("부품 사본 보충 실패: Item 일괄 조회를 부를 수 없음 skus={}", missingSkus, e);
             throw new BusinessException(ItemErrorCode.ITEM_SERVICE_UNAVAILABLE);
         }
-        found.forEach(this::save);
-        Set<String> foundSkus = found.stream().map(ItemData::sku).collect(Collectors.toSet());
+        Set<String> requested = Set.copyOf(missingSkus);
+        List<ItemData> relevant = found.stream().filter(item -> requested.contains(item.sku())).toList();
+        relevant.forEach(this::save);
+        Set<String> foundSkus = relevant.stream().map(ItemData::sku).collect(Collectors.toSet());
         List<String> stillMissing = missingSkus.stream().filter(sku -> !foundSkus.contains(sku)).sorted().toList();
         if (!stillMissing.isEmpty()) {
             throw new BusinessException(ItemErrorCode.ITEM_NOT_FOUND, Map.of("skus", stillMissing));
