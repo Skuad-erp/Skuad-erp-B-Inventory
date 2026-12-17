@@ -88,6 +88,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/internal/inventory/warehouses/search").access(callers("sales"))                // IV-API-07 (아래 {code}보다 먼저)
                         .requestMatchers(HttpMethod.GET, "/internal/inventory/warehouses/*").access(callers("procurement", "sales"))      // IV-API-04
                         .requestMatchers(HttpMethod.GET, "/internal/inventory/tenancies/*").access(callers("user-auth"))                  // IV-API-05
+                        .requestMatchers(HttpMethod.PUT, "/internal/inventory/item-snapshots/*").access(callers("item"))                  // IV-API-06
                         .anyRequest().denyAll())
                 .exceptionHandling(exceptions -> exceptions
                         .authenticationEntryPoint(handler::commenceServiceToken)

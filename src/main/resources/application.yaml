@@ -29,6 +29,14 @@ spring:
             authorization-grant-type: client_credentials
             client-authentication-method: client_secret_basic
             scope: sales
+          # Inventory → Item 호출용(사본 보충 IT-API-08, 기동 맞춤 IT-API-09). 같은 client, scope만 item
+          item:
+            provider: user-auth
+            client-id: ${INVENTORY_CLIENT_ID:inventory}
+            client-secret: ${INVENTORY_CLIENT_SECRET:}
+            authorization-grant-type: client_credentials
+            client-authentication-method: client_secret_basic
+            scope: item
         provider:
           user-auth:
             token-uri: ${AUTH_TOKEN_URI:http://user-auth:8080/internal/oauth2/token}
@@ -54,6 +62,10 @@ inventory:
   # Inventory가 부르는 Sales 내부 API(SO-API-11 지점 출고 상태). 기본값은 Compose 내부 주소
   sales:
     base-url: ${SALES_BASE_URL:http://sales:8080}
+  # Inventory가 부르는 Item 내부 API(IT-API-08·09). 기본값은 Compose 내부 주소
+  item:
+    base-url: ${ITEM_BASE_URL:http://item:8080}
+    sync-on-startup: ${ITEM_SYNC_ON_STARTUP:true}   # 기동 때 Item 전체 목록으로 부품 사본 맞추기(실패해도 기동은 계속)
   seed:
     # 창고 85·부품 사본 42는 모든 프로파일에서 적재 (ERD §7). 이미 있는 코드·SKU는 건너뜀
     enabled: true

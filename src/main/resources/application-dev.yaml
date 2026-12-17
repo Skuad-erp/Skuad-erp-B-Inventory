@@ -10,3 +10,5 @@ spring:
 inventory:
   seed:
     demo-enabled: true   # 재고 801·초기 원장 752 적재
+  item:
+    sync-on-startup: ${ITEM_SYNC_ON_STARTUP:false}   # 로컬은 Item 없이도 개발하므로 기본은 끈다(켜려면 ITEM_SYNC_ON_STARTUP=true)
