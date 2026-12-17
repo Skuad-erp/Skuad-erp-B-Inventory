@@ -29,8 +29,8 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * 창고 비활성화와 다른 쓰기의 순서 (ERD 5.1·5.3, PR #23 리뷰).
- * 비활성화가 창고 행을 쓰기 잠금으로 잡고 있는 동안(방해꾼 트랜잭션), PO 입고·지점 등록이 그 행을 공유 잠금으로 읽으려다
+ * 창고 비활성화와 다른 쓰기의 순서 (ERD 5.1·5.2·5.3, PR #23 리뷰, 업무 목록 IV10).
+ * 비활성화가 창고 행을 쓰기 잠금으로 잡고 있는 동안(방해꾼 트랜잭션), PO 입고·SO 출고·지점 등록이 그 행을 공유 잠금으로 읽으려다
  * 기다리는지 보고, 비활성화가 커밋되면 비활성을 보고 거절되는지 확인한다.
  * 잠금이 없던 예전 코드라면 기다리지 않고 바로 성공해서 이 테스트가 실패한다.
  * 진짜 커밋이 필요해 @Transactional을 붙이지 않고, 끝나면 컨텍스트(테스트 DB)를 버린다(StockChangeConcurrencyTest와 같음).
@@ -63,6 +63,23 @@ class WarehouseLockOrderTest {
                 .isInstanceOfSatisfying(BusinessException.class, e ->
                         assertThat(e.getErrorCode()).isEqualTo(WarehouseErrorCode.WAREHOUSE_INACTIVE));
         assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM stock_change WHERE order_no = 'PO-2026-0950'", Integer.class))
+                .isZero();
+    }
+
+    @Test
+    void 비활성화_중인_지점으로_SO_출고가_오면_기다렸다가_WAREHOUSE_INACTIVE이고_재고는_그대로() throws Exception {
+        // FR-SO-13·ERD 5.2: 출고는 수령 지점 행을 공유 잠금으로 읽어 지점 비활성화(행 쓰기 잠금)가 끝날 때까지 기다리고,
+        // 비활성화가 커밋되면 비활성 지점을 보고 출고 전체를 거절한다(본사 재고를 빼지 않음)
+        Integer before = headquartersStock();
+        Future<Object> shipping = whileDeactivating("WH-BR-003", () -> stockChangeService.change(new StockChangeRequest(
+                "SO_SHIP", "SO-2026-0950", "WH-HQ-001", "WH-BR-003", LocalDate.of(2026, 12, 17),
+                new StockChangeRequest.Actor("HQ002", "박철수"), List.of(new StockChangeRequest.Line(1, "BRK-PAD-FR-001", 1)))));
+
+        assertThatThrownBy(() -> unwrap(shipping))
+                .isInstanceOfSatisfying(BusinessException.class, e ->
+                        assertThat(e.getErrorCode()).isEqualTo(WarehouseErrorCode.WAREHOUSE_INACTIVE));
+        assertThat(headquartersStock()).isEqualTo(before);
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM stock_change WHERE order_no = 'SO-2026-0950'", Integer.class))
                 .isZero();
     }
 
@@ -115,6 +132,13 @@ class WarehouseLockOrderTest {
             pool.shutdownNow();
             jdbcTemplate.update("UPDATE warehouse SET active = true WHERE code = ?", warehouseCode);
         }
+    }
+
+    /** 출고하는 본사 창고(서울)의 브레이크 패드 현재고 */
+    private Integer headquartersStock() {
+        return jdbcTemplate.queryForObject("""
+                SELECT s.current_qty FROM stock s JOIN warehouse w ON w.id = s.warehouse_id
+                WHERE w.code = 'WH-HQ-001' AND s.sku = 'BRK-PAD-FR-001'""", Integer.class);
     }
 
     /** 이 DB에서 잠금을 기다리는 세션 수 */

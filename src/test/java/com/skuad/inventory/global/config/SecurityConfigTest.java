@@ -392,6 +392,28 @@ class SecurityConfigTest {
         }
     }
 
+    @Test
+    void 이동_이력은_전원_지점은_자기_지점만_대시보드는_본사만() throws Exception {
+        for (String[] user : ALL_USERS) {
+            String bearer = bearer(userToken(user[0], user[1], "ACTIVE", c -> { }));
+            boolean headquarters = "HQ".equals(user[1]);
+            mockMvc.perform(get("/api/stock-movements").header(HttpHeaders.AUTHORIZATION, bearer))
+                    .andExpect(status().isOk());
+            ResultActions dashboard = mockMvc.perform(get("/api/inventory/dashboard").header(HttpHeaders.AUTHORIZATION, bearer));
+            if (headquarters) {
+                dashboard.andExpect(status().isOk());
+            } else {
+                expectDenied(dashboard);
+            }
+        }
+        String branch = bearer(userToken("BRANCH_STAFF", "WH-BR-001", "ACTIVE", c -> { }));
+        mockMvc.perform(get("/api/stock-movements").param("warehouseCodes", "WH-BR-001").header(HttpHeaders.AUTHORIZATION, branch))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/stock-movements").param("warehouseCodes", "WH-BR-002").header(HttpHeaders.AUTHORIZATION, branch))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error.code").value("WAREHOUSE_NOT_FOUND"));
+    }
+
     // ===== 도우미 =====
 
     /** {역할, 소속 코드}: 시드 사용자 기준 (지점은 강남 WH-BR-001) */
