@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.skuad.inventory.TestcontainersConfiguration;
+import com.skuad.inventory.client.ItemClient;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import org.junit.jupiter.api.Test;
@@ -18,6 +19,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.annotation.Transactional;
@@ -27,6 +29,7 @@ import org.springframework.transaction.annotation.Transactional;
  * 클래스 전체 @Transactional: 서비스 트랜잭션이 테스트 트랜잭션에 합류해 테스트가 끝나면 재고·원장 변경이 모두 롤백된다
  * (다른 테스트가 보는 시드 재고·원장 건수를 지키기 위함).
  * 커밋하지 않으니 JPA가 모아 둔 UPDATE가 DB에 아직 안 갔을 수 있다 → SQL로 확인하기 전에 flush 한다.
+ * 사본에 없는 SKU는 Item 원본에서 채우므로(DEC-113) ItemClient를 가짜로 둔다: 따로 정하지 않으면 "Item에도 없음"(빈 목록)
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -43,6 +46,9 @@ class InternalStockChangeControllerTest {
 
     @PersistenceContext
     EntityManager entityManager;
+
+    @MockitoBean
+    ItemClient itemClient;
 
     @Test
     void PO_입고는_본사_창고_재고를_더하고_라인마다_INBOUND_원장을_남긴다() throws Exception {
@@ -216,7 +222,7 @@ class InternalStockChangeControllerTest {
     }
 
     @Test
-    void 부품_사본에_없는_SKU는_404_ITEM_NOT_FOUND() throws Exception {
+    void 사본에도_Item에도_없는_SKU는_404_ITEM_NOT_FOUND() throws Exception {
         change("""
                 {"changeType": "PO_RECEIVE", "orderNo": "PO-2026-0011", "warehouseCode": "WH-HQ-001",
                  "businessDate": "2026-12-15", "actor": {"employeeNumber": "HQ002", "name": "박철수"},

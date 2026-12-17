@@ -4,6 +4,7 @@ import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -60,6 +61,9 @@ class SecurityConfigTest {
     static final String ISSUER = "http://user-auth:8080";
     static final RSAKey KEY = generateKey();
     static final RSAKey OTHER_KEY = generateKey();
+    static final String SNAPSHOT_BODY = """
+            {"name": "엔진오일 5W-30 1L", "category": "엔진/오일", "unit": "EA", "defaultSafetyStock": 50,
+             "active": true, "sourceUpdatedAt": "2000-01-01T00:00:00Z"}""";
 
     @TestConfiguration
     static class TestKeys {
@@ -160,6 +164,11 @@ class SecurityConfigTest {
                 .content("""
                         {"warehouseCode": "WH-HQ-001", "skus": ["ENG-OIL-5W30-1L"]}"""), "sales")
                 .andExpect(status().isOk());
+        // IV-API-06: 시드 사본과 같은 원본 시각이라 바뀌지 않는다(다른 테스트가 보는 사본을 지킨다)
+        call(put("/internal/inventory/item-snapshots/ENG-OIL-5W30-1L").contentType(MediaType.APPLICATION_JSON)
+                .content(SNAPSHOT_BODY), "item")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.applied").value(false));
     }
 
     @Test
@@ -172,6 +181,10 @@ class SecurityConfigTest {
                         {"warehouseCode": "WH-HQ-001", "skus": ["ENG-OIL-5W30-1L"]}"""), "procurement"));
         expectDenied(call(post("/internal/inventory/stock-changes").contentType(MediaType.APPLICATION_JSON)
                 .content("{}"), "item"));
+        for (String caller : List.of("sales", "procurement", "user-auth")) {
+            expectDenied(call(put("/internal/inventory/item-snapshots/ENG-OIL-5W30-1L").contentType(MediaType.APPLICATION_JSON)
+                    .content(SNAPSHOT_BODY), caller));
+        }
     }
 
     @Test
