@@ -1,5 +1,6 @@
 package com.skuad.inventory.controller;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.everyItem;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
@@ -10,9 +11,17 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.time.ZoneId;
 
 import com.skuad.inventory.TestcontainersConfiguration;
+import com.skuad.inventory.dto.MovementListItemResponse;
+import com.skuad.inventory.dto.MovementSearchRequest;
+import com.skuad.inventory.global.response.PageResponse;
+import com.skuad.inventory.global.security.LoginUser;
+import com.skuad.inventory.global.security.UserRole;
+import com.skuad.inventory.service.MovementSearchService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -22,6 +31,7 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -43,6 +53,9 @@ class MovementAndDashboardControllerTest {
 
     @Autowired
     JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    MovementSearchService movementSearchService;
 
     // ===== MV-API-01 이동 이력 =====
 
@@ -135,6 +148,19 @@ class MovementAndDashboardControllerTest {
     }
 
     @Test
+    void 지점_사용자의_기본_조회는_자기_지점_이력만() {
+        // 이동 원장은 지울 수 없어서(append-only 트리거) 토큰 경계 테스트 대신 롤백되는 여기서 서비스로 범위를 확인한다(PR #29 리뷰)
+        MovementSearchRequest noFilter = new MovementSearchRequest(null, null, null, null, null, null, null, null, null);
+        PageResponse<MovementListItemResponse> branch = movementSearchService.search(noFilter,
+                new LoginUser("BR001", "지점", UserRole.BRANCH_STAFF, "WH-BR-001"));
+        assertThat(branch.totalCount()).isEqualTo(8);
+        assertThat(branch.items()).extracting(MovementListItemResponse::warehouseCode).containsOnly("WH-BR-001");
+        PageResponse<MovementListItemResponse> headquarters = movementSearchService.search(noFilter,
+                new LoginUser("HQ001", "본사", UserRole.HQ_STAFF, "HQ"));
+        assertThat(headquarters.totalCount()).isEqualTo(752);
+    }
+
+    @Test
     void 허용하지_않은_조건은_400() throws Exception {
         mockMvc.perform(get("/api/stock-movements").param("size", "10"))
                 .andExpect(status().isBadRequest())
@@ -172,6 +198,49 @@ class MovementAndDashboardControllerTest {
                 .andExpect(jsonPath("$.data.daily[6].inboundQuantity").value(5))
                 .andExpect(jsonPath("$.data.daily[6].outboundQuantity").value(0))
                 .andExpect(jsonPath("$.data.daily[6].adjustmentCount").value(1));
+    }
+
+    @Test
+    void 일별_활동은_서울_날짜별로_나눠_담고_7일_밖은_뺀다() throws Exception {
+        // 여러 날짜·자정 근처 시각을 넣어 날짜 나누기와 출고 합계를 확인한다(PR #29 리뷰). 같은 날 다른 활동은 없음(테스트마다 롤백)
+        LocalDate today = LocalDate.now(SEOUL);
+        insertMovement("WH-HQ-001", "INBOUND", "PO_RECEIPT", 7, today.minusDays(2).atTime(10, 0));
+        insertMovement("WH-HQ-002", "OUTBOUND", "SO_SHIPMENT", -3, today.minusDays(1).atTime(9, 0));
+        insertMovement("WH-HQ-003", "INBOUND", "PO_RECEIPT", 4, today.minusDays(4).atTime(0, 30));      // UTC로는 그 전날 15:30
+        insertMovement("WH-HQ-004", "OUTBOUND", "SO_SHIPMENT", -2, today.minusDays(3).atTime(23, 30));  // UTC로는 같은 날 14:30
+        insertMovement("WH-HQ-005", "INBOUND", "PO_RECEIPT", 100, today.minusDays(7).atTime(12, 0));    // 7일 밖
+        jdbcTemplate.update("""
+                INSERT INTO stock_adjustment (adjustment_no, warehouse_id, sku, adjust_type, requested_qty, before_qty, after_qty,
+                                              reason, actor_employee_no, actor_name, created_at)
+                SELECT 'ADJ-2026-0002', id, 'BRK-PAD-FR-001', 'INCREASE', 1, 18, 19, 'RETURNED', 'HQ002', '박철수', ?
+                FROM warehouse WHERE code = 'WH-HQ-001'""", seoul(today.minusDays(5).atTime(11, 0)));
+
+        long[][] expected = {   // 오래된 날부터 {입고, 출고, 조정}
+                {0, 0, 0}, {0, 0, 1}, {4, 0, 0}, {0, 2, 0}, {7, 0, 0}, {0, 3, 0}, {0, 0, 0}};
+        ResultActions result = mockMvc.perform(get("/api/inventory/dashboard"));
+        for (int i = 0; i < expected.length; i++) {
+            result.andExpect(jsonPath("$.data.daily[" + i + "].date").value(today.minusDays(6 - i).toString()))
+                    .andExpect(jsonPath("$.data.daily[" + i + "].inboundQuantity").value(expected[i][0]))
+                    .andExpect(jsonPath("$.data.daily[" + i + "].outboundQuantity").value(expected[i][1]))
+                    .andExpect(jsonPath("$.data.daily[" + i + "].adjustmentCount").value(expected[i][2]));
+        }
+    }
+
+    /**
+     * 원장에 직접 한 줄(시각 지정). 출처는 시드 형식(주문·조정 기록 없이 넣을 수 있는 유일한 형식)인데 시드는 (창고, SKU)당 한 줄이라
+     * 시드 재고가 없는 부품(WPR-BLD-22)을 창고마다 한 줄씩 넣는다
+     */
+    private void insertMovement(String warehouseCode, String type, String reason, int delta, LocalDateTime seoulTime) {
+        jdbcTemplate.update("""
+                INSERT INTO stock_movement (warehouse_id, sku, delta, qty_after, movement_type, reason, source_type,
+                                            actor_employee_no, actor_name, occurred_at)
+                SELECT id, 'WPR-BLD-22', ?, 100, CAST(? AS movement_type), CAST(? AS movement_reason), 'SEED',
+                       'SYSTEM', '시스템', ?
+                FROM warehouse WHERE code = ?""", delta, type, reason, seoul(seoulTime), warehouseCode);
+    }
+
+    private static OffsetDateTime seoul(LocalDateTime seoulTime) {
+        return seoulTime.atZone(SEOUL).toOffsetDateTime();
     }
 
     private void receive(String orderNo, int quantity) throws Exception {
