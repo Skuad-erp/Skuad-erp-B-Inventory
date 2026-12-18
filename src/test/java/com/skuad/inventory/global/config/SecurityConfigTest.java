@@ -406,6 +406,27 @@ class SecurityConfigTest {
     }
 
     @Test
+    void 재고_조정과_조정_조회_일치율은_관리_권한만() throws Exception {
+        // 빈 본문: 권한을 통과하면 400(입력 검증), 막히면 403. 조회는 통과하면 404(없는 번호)·200(일치율). DB는 바뀌지 않는다
+        for (String[] user : ALL_USERS) {
+            String bearer = bearer(userToken(user[0], user[1], "ACTIVE", c -> { }));
+            ResultActions adjust = mockMvc.perform(post("/api/stock-adjustments").header(HttpHeaders.AUTHORIZATION, bearer)
+                    .contentType(MediaType.APPLICATION_JSON).content("{\"version\": null}"));
+            ResultActions detail = mockMvc.perform(get("/api/stock-adjustments/ADJ-2000-9999").header(HttpHeaders.AUTHORIZATION, bearer));
+            ResultActions rate = mockMvc.perform(get("/api/stock-adjustments/stocktake-match-rate").header(HttpHeaders.AUTHORIZATION, bearer));
+            if (user[0].equals("ADMIN") || user[0].equals("HQ_MANAGER")) {
+                adjust.andExpect(status().isBadRequest());
+                detail.andExpect(status().isNotFound()).andExpect(jsonPath("$.error.code").value("ADJUSTMENT_NOT_FOUND"));
+                rate.andExpect(status().isOk());
+            } else {
+                expectDenied(adjust);
+                expectDenied(detail);
+                expectDenied(rate);
+            }
+        }
+    }
+
+    @Test
     void 이동_이력은_전원_지점은_자기_지점만_대시보드는_본사만() throws Exception {
         for (String[] user : ALL_USERS) {
             String bearer = bearer(userToken(user[0], user[1], "ACTIVE", c -> { }));
