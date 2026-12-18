@@ -265,6 +265,21 @@ class StockUsageControllerTest {
         assertThat(stock("WH-BR-001", "OIL-FLT-001")).isEqualTo(40);
     }
 
+    @Test
+    void 다른_지점의_requestId면_처음_요청_내용을_보여_주지_않고_422만() throws Exception {
+        UUID requestId = UUID.randomUUID();
+        use(requestId, "OIL-FLT-001", 5, "REPAIR", null).andExpect(status().isOk());   // 강남(WH-BR-001) 직원의 출고
+
+        BusinessException thrown = org.assertj.core.api.Assertions.catchThrowableOfType(BusinessException.class,
+                () -> stockUsageService.register(new StockUsageRequest(requestId.toString(), "OIL-FLT-001", 5, "REPAIR", null),
+                        UserRoleFixture.branchStaff("WH-BR-002")));
+        assertThat(thrown.getErrorCode().code()).isEqualTo("STOCK_USAGE_KEY_MISMATCH");
+        assertThat(thrown.getDetails()).isNull();   // 다른 지점의 usageNo·SKU·수량이 새지 않음
+        entityManager.flush();
+        assertThat(count("SELECT count(*) FROM stock_usage")).isEqualTo(1);   // 다른 지점 재고는 줄지 않음
+        assertThat(stock("WH-BR-001", "OIL-FLT-001")).isEqualTo(40);
+    }
+
     // ===== 거절 =====
 
     @Test
@@ -361,6 +376,27 @@ class StockUsageControllerTest {
         entityManager.flush();
         autoReplenisher.retryDue();
         verify(salesClient, times(6)).autoReplenish(any());
+    }
+
+    @Test
+    void 다른_쪽이_먼저_확인_필요를_남겼어도_주문_번호를_받으면_CREATED로_바꾼다() throws Exception {
+        given(salesClient.autoReplenish(any())).willReturn(UNKNOWN);
+        use(UUID.randomUUID(), "OIL-FLT-001", 25, "REPAIR", null);
+        entityManager.flush();
+        jdbcTemplate.update("UPDATE stock_usage SET replenish_retries = 11, replenish_next_at = now() - interval '1 second'");
+        entityManager.clear();
+        // 재시도가 Sales 응답을 기다리는 사이 다른 실행이 마지막 재시도의 "결과 모름"으로 확인 필요를 먼저 기록한 상황
+        given(salesClient.autoReplenish(any())).willAnswer(invocation -> {
+            jdbcTemplate.update("""
+                    UPDATE stock_usage SET replenish_status = 'CHECK_REQUIRED', replenish_retries = 12, replenish_next_at = NULL""");
+            entityManager.clear();
+            return new ReplenishOutcome.Ordered("SO-2026-0103", true);
+        });
+
+        autoReplenisher.retryDue();
+        entityManager.flush();
+
+        assertThat(usage("USE-" + YEAR + "-0001")).containsEntry("replenish_status", "CREATED").containsEntry("so_number", "SO-2026-0103");
     }
 
     // ===== 도우미 =====
