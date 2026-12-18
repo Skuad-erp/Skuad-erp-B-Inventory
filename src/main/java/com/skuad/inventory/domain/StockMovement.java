@@ -82,6 +82,24 @@ public class StockMovement {
     @Column(nullable = false)
     private Instant occurredAt;
 
+    /** 재고 직접 조정으로 수량이 바뀐 원장(FR-AD-02). 유형 ADJUST, 사유 = 조정 사유, 출처 = 조정번호, 메모·실행자는 조정 기록 그대로 */
+    public static StockMovement ofAdjustment(StockAdjustment adjustment) {
+        StockMovement movement = new StockMovement();
+        movement.warehouseId = adjustment.getWarehouseId();
+        movement.sku = adjustment.getSku();
+        movement.delta = adjustment.delta();
+        movement.quantityAfter = adjustment.getAfterQuantity();
+        movement.movementType = MovementType.ADJUST;
+        movement.reason = MovementReason.valueOf(adjustment.getReason().name());
+        movement.sourceType = MovementSource.ADJ;
+        movement.sourceNo = adjustment.getAdjustmentNo();
+        movement.adjustmentId = adjustment.getId();
+        movement.memo = adjustment.getMemo();
+        movement.actorEmployeeNo = adjustment.getActorEmployeeNo();
+        movement.actorName = adjustment.getActorName();
+        return movement;
+    }
+
     /** 주문 재고 변경(PO 입고·SO 출고·SO 도착)으로 수량이 바뀐 라인 하나의 원장 */
     public static StockMovement ofStockChange(StockChange change, Long warehouseId, String sku,
                                               int delta, int quantityAfter) {

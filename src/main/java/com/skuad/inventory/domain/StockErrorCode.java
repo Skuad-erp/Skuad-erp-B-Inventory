@@ -11,7 +11,9 @@ public enum StockErrorCode implements ErrorCode {
     /** 같은 (주문번호, 처리 종류)가 다른 내용으로 이미 반영됨. 이번 요청은 미반영, 처음 요청은 반영된 상태 */
     STOCK_CHANGE_KEY_MISMATCH(HttpStatus.UNPROCESSABLE_CONTENT, "같은 주문의 같은 처리가 다른 내용으로 이미 반영되었습니다."),
     /** 부품별 재고 상세(ST-API-03)에서 없는 부품·조회 범위 밖, 안전재고 수정(ST-API-05)에서 재고 행 없음 (12/16 DEC-110) */
-    STOCK_NOT_FOUND(HttpStatus.NOT_FOUND, "재고 정보를 찾을 수 없습니다.");
+    STOCK_NOT_FOUND(HttpStatus.NOT_FOUND, "재고 정보를 찾을 수 없습니다."),
+    /** 재고 조정(AD-API-01) 동시 충돌: 화면에서 본 version과 지금 재고가 다름(FR-AD-04). details = 지금 currentQuantity·version(행이 없으면 0·null) */
+    STOCK_VERSION_CONFLICT(HttpStatus.CONFLICT, "다른 사용자가 먼저 조정했습니다. 현재 재고를 확인한 뒤 다시 저장해 주세요.");
 
     private final HttpStatus status;
     private final String message;

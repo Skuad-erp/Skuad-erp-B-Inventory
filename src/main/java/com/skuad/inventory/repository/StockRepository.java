@@ -1,5 +1,6 @@
 package com.skuad.inventory.repository;
 
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -27,6 +28,19 @@ public interface StockRepository extends JpaRepository<Stock, Long> {
     @Modifying
     @Query(value = "UPDATE stock SET safety_stock = :safetyStock, updated_at = now() WHERE id = :id", nativeQuery = true)
     int updateSafetyStock(@Param("id") Long id, @Param("safetyStock") Integer safetyStock);
+
+    /**
+     * AD-API-01 조정 반영: 현재고·최근 조정 일시를 정하고 version을 항상 1 올린다(수량이 그대로인 실사 일치도).
+     * → 응답을 못 받은 화면이 같은 version으로 다시 보내면 409가 나서 같은 조정이 두 번 반영되지 않는다.
+     * 변경 감지(엔티티 수정)에 맡기면 값이 같을 때 UPDATE가 안 나가 version이 안 오를 수 있어 직접 쓴다.
+     * 호출 전에 행을 잠그고 version을 확인했다(WHERE version은 한 번 더 막는 장치). 영속성 컨텍스트를 비워 이후 조회가 새 값을 보게 한다
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(value = """
+            UPDATE stock SET current_qty = :quantity, last_adjusted_at = :adjustedAt, version = version + 1, updated_at = now()
+            WHERE id = :id AND version = :version""", nativeQuery = true)
+    int applyAdjustment(@Param("id") Long id, @Param("version") long version, @Param("quantity") int quantity,
+                        @Param("adjustedAt") Instant adjustedAt);
 
     /** WH-API-05: 현재고가 1 이상인 재고 행이 있나(FR-WH-04 비활성화 조건) */
     boolean existsByWarehouseIdAndCurrentQuantityGreaterThan(Long warehouseId, int quantity);
