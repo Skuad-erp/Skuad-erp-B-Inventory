@@ -124,6 +124,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/inventory/dashboard").access(activeRoles(UserRole.HQ))       // KP-API-01: 본사
                         .requestMatchers(HttpMethod.POST, "/api/stock-adjustments").access(activeRoles(UserRole.MANAGER))  // AD-API-01: 관리 권한
                         .requestMatchers(HttpMethod.GET, "/api/stock-adjustments/*").access(activeRoles(UserRole.MANAGER)) // AD-API-02·03: 관리 권한
+                        .requestMatchers(HttpMethod.POST, "/api/stock-usages").access(activeRoles(UserRole.BRANCH))         // US-API-01: 지점장·지점 직원
                         .anyRequest().denyAll())
                 .exceptionHandling(exceptions -> exceptions
                         .authenticationEntryPoint(handler)

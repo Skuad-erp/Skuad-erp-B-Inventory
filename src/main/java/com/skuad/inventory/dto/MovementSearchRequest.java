@@ -26,8 +26,8 @@ public record MovementSearchRequest(
         List<String> warehouseCodes,
 
         // possessive 반복(*+): 아주 긴 값에서도 스택이 넘치지 않게(PR #25 리뷰와 같음)
-        @Pattern(regexp = "(?:INBOUND|OUTBOUND|ADJUST)(?:,(?:INBOUND|OUTBOUND|ADJUST))*+",
-                message = "INBOUND, OUTBOUND, ADJUST 중에서 골라 주세요.")
+        @Pattern(regexp = "(?:INBOUND|OUTBOUND|ADJUST|FIELD_USE)(?:,(?:INBOUND|OUTBOUND|ADJUST|FIELD_USE))*+",
+                message = "INBOUND, OUTBOUND, ADJUST, FIELD_USE 중에서 골라 주세요.")
         String types,
 
         @Pattern(regexp = "\\d{4}-\\d{2}-\\d{2}", message = "yyyy-MM-dd 형식이어야 합니다.")

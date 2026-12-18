@@ -34,8 +34,8 @@ public class MovementSearchRepository {
             "occurredAt", "m.occurred_at %1$s, m.id %1$s",
             "name", "i.name %1$s",
             "warehouse", "w.name %1$s",
-            // 입고 → 출고 → 조정 (MovementType 선언 순서)
-            "type", "CASE m.movement_type WHEN 'INBOUND' THEN 0 WHEN 'OUTBOUND' THEN 1 ELSE 2 END %1$s",
+            // 입고 → 출고 → 현장 사용 → 조정
+            "type", "CASE m.movement_type WHEN 'INBOUND' THEN 0 WHEN 'OUTBOUND' THEN 1 WHEN 'FIELD_USE' THEN 2 ELSE 3 END %1$s",
             "quantity", "m.delta %1$s",
             "actor", "m.actor_name %1$s");
 
