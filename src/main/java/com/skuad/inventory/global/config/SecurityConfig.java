@@ -84,6 +84,7 @@ public class SecurityConfig {
                         // IV-API-01·02: 처리 종류별 호출자(PO_RECEIVE=procurement, SO_*=sales)는 Controller에서 한 번 더 본다
                         .requestMatchers(HttpMethod.POST, "/internal/inventory/stock-changes").access(callers("procurement", "sales"))
                         .requestMatchers(HttpMethod.GET, "/internal/inventory/stock-changes/*/*").access(callers("procurement", "sales"))
+                        .requestMatchers(HttpMethod.POST, "/internal/inventory/stock-changes/*/*/void").access(callers("procurement", "sales")) // IV-API-08
                         .requestMatchers(HttpMethod.POST, "/internal/inventory/stocks/availability").access(callers("sales"))             // IV-API-03
                         .requestMatchers(HttpMethod.GET, "/internal/inventory/warehouses/search").access(callers("sales"))                // IV-API-07 (아래 {code}보다 먼저)
                         .requestMatchers(HttpMethod.GET, "/internal/inventory/warehouses/*").access(callers("procurement", "sales"))      // IV-API-04

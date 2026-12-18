@@ -48,6 +48,9 @@ class StockChangeConcurrencyTest {
     StockChangeResultService stockChangeResultService;
 
     @Autowired
+    StockChangeVoidService stockChangeVoidService;
+
+    @Autowired
     JdbcTemplate jdbcTemplate;
 
     @Autowired
@@ -159,6 +162,28 @@ class StockChangeConcurrencyTest {
     }
 
     /** 성공이면 "OK", 업무 오류면 오류 코드 */
+    @Test
+    void 반영_막기와_재고_변경이_동시에_오면_둘_중_하나로만_끝난다() throws Exception {
+        // 같은 키의 막기와 출고를 여러 번 동시에: (출고 반영 + 막기는 APPLIED) 또는 (막기 VOIDED + 출고 409) 둘 중 하나만
+        for (int i = 0; i < 5; i++) {
+            String orderNo = "SO-2026-095" + i;
+            List<String> results = runAtOnce(2, List.of(
+                    () -> outcome(ship(orderNo, "WH-HQ-003", "WH-BR-001", "ENG-OIL-5W30-1L", 1)),
+                    () -> "VOID:" + stockChangeVoidService.voidChange(orderNo, StockChangeType.SO_SHIP, "sales").status()));
+
+            List<String> sorted = results.stream().sorted().toList();
+            assertThat(sorted).isIn(List.of("OK", "VOID:APPLIED"),
+                    List.of(StockErrorCode.STOCK_CHANGE_VOIDED.code(), "VOID:VOIDED"));
+            int changes = count("SELECT count(*) FROM stock_change WHERE order_no = '" + orderNo + "'");
+            int voids = count("SELECT count(*) FROM stock_change_void WHERE order_no = '" + orderNo + "'");
+            assertThat(changes + voids).isEqualTo(1);
+        }
+        assertThat(count("""
+                SELECT count(*) FROM stock s
+                WHERE s.current_qty <> COALESCE((SELECT sum(m.delta) FROM stock_movement m
+                                                 WHERE m.warehouse_id = s.warehouse_id AND m.sku = s.sku), 0)""")).isZero();
+    }
+
     private String outcome(StockChangeRequest request) {
         try {
             stockChangeService.change(request);

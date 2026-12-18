@@ -1,5 +1,6 @@
 package com.skuad.inventory.global.config;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -216,6 +217,23 @@ class SecurityConfigTest {
         expectDenied(call(get("/internal/inventory/stock-changes/SO-2026-0999/SO_SHIP"), "procurement"))
                 .andExpect(jsonPath("$.error.details.allowedCaller").value("sales"));
         expectDenied(call(get("/internal/inventory/stock-changes/PO-2026-0999/PO_RECEIVE"), "item"));
+    }
+
+    @Test
+    void 반영_막기도_처리_종류별_호출자만_부를_수_있다() throws Exception {
+        // 이 클래스는 롤백하지 않으므로 다른 테스트가 쓰지 않는 주문번호만 막는다
+        call(post("/internal/inventory/stock-changes/SO-2026-0998/SO_SHIP/void"), "sales")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("VOIDED"));
+        call(post("/internal/inventory/stock-changes/PO-2026-0998/PO_RECEIVE/void"), "procurement")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("VOIDED"));
+        expectDenied(call(post("/internal/inventory/stock-changes/SO-2026-0997/SO_SHIP/void"), "procurement"))
+                .andExpect(jsonPath("$.error.details.allowedCaller").value("sales"));
+        expectDenied(call(post("/internal/inventory/stock-changes/PO-2026-0997/PO_RECEIVE/void"), "item"));
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT caller_service FROM stock_change_void WHERE order_no = 'PO-2026-0998'", String.class))
+                .isEqualTo("procurement");
     }
 
     // ===== 사용자 API: 사용자 토큰 =====
