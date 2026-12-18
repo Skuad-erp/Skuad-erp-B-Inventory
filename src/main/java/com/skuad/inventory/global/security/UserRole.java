@@ -14,6 +14,9 @@ public enum UserRole {
     /** 관리 권한(ADMIN·HQ_MANAGER): 창고 등록·수정·활성 전환, 안전재고 수정, 재고 조정 (05 API 목록 "관리 권한") */
     public static final String[] MANAGER = {"ADMIN", "HQ_MANAGER"};
 
+    /** 지점 2역할: 현장 사용 출고(API는 지점장·지점 직원 모두, 화면은 모바일 직원만, DEC-96) */
+    public static final String[] BRANCH = {"BRANCH_MANAGER", "BRANCH_STAFF"};
+
     public String tenancyType() {
         return switch (this) {
             case ADMIN, HQ_MANAGER, HQ_STAFF -> "HQ";

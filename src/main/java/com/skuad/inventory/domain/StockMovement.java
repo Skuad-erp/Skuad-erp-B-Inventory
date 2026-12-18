@@ -40,7 +40,7 @@ public class StockMovement {
     @Column(nullable = false, length = 50)
     private String sku;
 
-    /** 변동량: 입고·도착은 +, 출고는 - (0은 기록하지 않음) */
+    /** 변동량: 입고·도착은 +, 출고·현장 사용은 - (0은 기록하지 않음) */
     @Column(nullable = false)
     private int delta;
 
@@ -69,6 +69,8 @@ public class StockMovement {
 
     private Long adjustmentId;
 
+    private Long usageId;
+
     @Column(length = 500)
     private String memo;
 
@@ -81,6 +83,24 @@ public class StockMovement {
     @CreationTimestamp(source = SourceType.DB)
     @Column(nullable = false)
     private Instant occurredAt;
+
+    /** 현장 사용 출고 원장(FR-US-01·FR-MV-01). 유형 FIELD_USE, 사유 = 사용 사유, 출처 = 현장 사용 번호, 메모·실행자는 사용 기록 그대로 */
+    public static StockMovement ofUsage(StockUsage usage) {
+        StockMovement movement = new StockMovement();
+        movement.warehouseId = usage.getWarehouseId();
+        movement.sku = usage.getSku();
+        movement.delta = -usage.getQuantity();
+        movement.quantityAfter = usage.getAfterQuantity();
+        movement.movementType = MovementType.FIELD_USE;
+        movement.reason = MovementReason.valueOf(usage.getReason().name());
+        movement.sourceType = MovementSource.USE;
+        movement.sourceNo = usage.getUsageNo();
+        movement.usageId = usage.getId();
+        movement.memo = usage.getMemo();
+        movement.actorEmployeeNo = usage.getActorEmployeeNo();
+        movement.actorName = usage.getActorName();
+        return movement;
+    }
 
     /** 재고 직접 조정으로 수량이 바뀐 원장(FR-AD-02). 유형 ADJUST, 사유 = 조정 사유, 출처 = 조정번호, 메모·실행자는 조정 기록 그대로 */
     public static StockMovement ofAdjustment(StockAdjustment adjustment) {

@@ -445,6 +445,21 @@ class SecurityConfigTest {
     }
 
     @Test
+    void 현장_사용_출고는_지점장과_지점_직원만() throws Exception {
+        // 빈 본문: 권한을 통과하면 400(입력 검증), 막히면 403. DB는 바뀌지 않는다(DEC-96)
+        for (String[] user : ALL_USERS) {
+            String bearer = bearer(userToken(user[0], user[1], "ACTIVE", c -> { }));
+            ResultActions result = mockMvc.perform(post("/api/stock-usages").header(HttpHeaders.AUTHORIZATION, bearer)
+                    .contentType(MediaType.APPLICATION_JSON).content("{}"));
+            if (user[0].startsWith("BRANCH_")) {
+                result.andExpect(status().isBadRequest());
+            } else {
+                expectDenied(result);
+            }
+        }
+    }
+
+    @Test
     void 이동_이력은_전원_지점은_자기_지점만_대시보드는_본사만() throws Exception {
         for (String[] user : ALL_USERS) {
             String bearer = bearer(userToken(user[0], user[1], "ACTIVE", c -> { }));
