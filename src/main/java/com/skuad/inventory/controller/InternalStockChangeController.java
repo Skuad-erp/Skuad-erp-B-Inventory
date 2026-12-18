@@ -12,6 +12,7 @@ import com.skuad.inventory.global.security.AuthErrorCode;
 import com.skuad.inventory.global.security.ServiceJwtValidator;
 import com.skuad.inventory.service.StockChangeResultService;
 import com.skuad.inventory.service.StockChangeService;
+import com.skuad.inventory.service.StockChangeVoidService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -25,7 +26,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * 재고 변경 내부 API. Gateway에 연결하지 않는다.
- * IV-API-01 재고 변경 · IV-API-02 결과 조회.
+ * IV-API-01 재고 변경 · IV-API-02 결과 조회 · IV-API-08 반영 막기.
  * 경로 단위 허용 호출자(procurement·sales)는 SecurityConfig, 처리 종류별 호출자는 여기서 검사한다.
  */
 @RestController
@@ -35,6 +36,7 @@ public class InternalStockChangeController {
 
     private final StockChangeService stockChangeService;
     private final StockChangeResultService stockChangeResultService;
+    private final StockChangeVoidService stockChangeVoidService;
 
     /** IV-API-01 재고 변경 (PO 입고·SO 출고·SO 도착) */
     @PostMapping
@@ -51,6 +53,16 @@ public class InternalStockChangeController {
         StockChangeType type = StockChangeResultService.parseChangeType(changeType);
         requireCallerFor(type, serviceToken);
         return ApiResponse.ok(stockChangeResultService.getResult(orderNo, type));
+    }
+
+    /** IV-API-08 재고 변경 반영 막기. 결과 조회와 같은 순서로 처리 종류(400) → 호출자(403)를 본다 */
+    @PostMapping("/{orderNo}/{changeType}/void")
+    public ApiResponse<StockChangeResultResponse> voidChange(@PathVariable String orderNo, @PathVariable String changeType,
+                                                             @AuthenticationPrincipal Jwt serviceToken) {
+        StockChangeType type = StockChangeResultService.parseChangeType(changeType);
+        requireCallerFor(type, serviceToken);
+        String caller = (serviceToken == null) ? null : serviceToken.getClaimAsString(ServiceJwtValidator.CLIENT_ID);
+        return ApiResponse.ok(stockChangeVoidService.voidChange(orderNo, type, caller));
     }
 
     /**

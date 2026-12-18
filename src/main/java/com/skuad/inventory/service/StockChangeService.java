@@ -35,6 +35,7 @@ import com.skuad.inventory.global.util.CodeNormalizer;
 import com.skuad.inventory.repository.ItemSnapshotRepository;
 import com.skuad.inventory.repository.StockChangeKeyLock;
 import com.skuad.inventory.repository.StockChangeRepository;
+import com.skuad.inventory.repository.StockChangeVoidRepository;
 import com.skuad.inventory.repository.StockMovementRepository;
 import com.skuad.inventory.repository.StockRepository;
 import com.skuad.inventory.repository.WarehouseRepository;
@@ -60,6 +61,7 @@ public class StockChangeService {
     private final TransactionTemplate transactionTemplate;
     private final StockChangeKeyLock keyLock;
     private final StockChangeRepository stockChangeRepository;
+    private final StockChangeVoidRepository stockChangeVoidRepository;
     private final WarehouseRepository warehouseRepository;
     private final ItemSnapshotRepository itemSnapshotRepository;
     private final ItemSnapshotService itemSnapshotService;
@@ -87,6 +89,14 @@ public class StockChangeService {
         if (existing.isPresent()) {
             return replay(command, existing.get());
         }
+        // 반영 막기(IV-API-08)를 거친 키: 늦게 도착한 요청도 반영하지 않는다(409, 미반영 확정)
+        stockChangeVoidRepository.findVoidedAt(command.orderNo(), command.changeType()).ifPresent(voidedAt -> {
+            Map<String, Object> details = new LinkedHashMap<>();
+            details.put("orderNo", command.orderNo());
+            details.put("changeType", command.changeType());
+            details.put("voidedAt", voidedAt.atZoneSameInstant(SEOUL).toOffsetDateTime());
+            throw new BusinessException(StockErrorCode.STOCK_CHANGE_VOIDED, details);
+        });
         return apply(command);
     }
 
