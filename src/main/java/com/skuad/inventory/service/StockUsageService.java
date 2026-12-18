@@ -112,12 +112,17 @@ public class StockUsageService {
         return new Applied(usage, false);
     }
 
-    /** 같은 requestId: 내용이 같으면 처음 결과(자동 발주만 지금 상태), 다르면 422 */
+    /**
+     * 같은 requestId: 내용이 같으면 처음 결과(자동 발주만 지금 상태), 다르면 422.
+     * 다른 지점의 기록이면 처음 요청 내용을 보여 주지 않고 422만(다른 지점 출고 정보가 새지 않게, PR #37 리뷰)
+     */
     private StockUsageResponse replay(Command command, StockUsage original) {
         Warehouse warehouse = warehouseRepository.findById(original.getWarehouseId()).orElseThrow();
+        if (!warehouse.getCode().equals(command.warehouseCode())) {
+            throw new BusinessException(UsageErrorCode.STOCK_USAGE_KEY_MISMATCH);
+        }
         boolean same = original.getSku().equals(command.sku()) && original.getQuantity() == command.quantity()
-                && original.getReason() == command.reason() && warehouse.getCode().equals(command.warehouseCode())
-                && Objects.equals(original.getMemo(), command.memo());
+                && original.getReason() == command.reason() && Objects.equals(original.getMemo(), command.memo());
         if (!same) {
             Map<String, Object> summary = new LinkedHashMap<>();
             summary.put("usageNo", original.getUsageNo());

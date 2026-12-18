@@ -6,6 +6,7 @@ import java.util.Set;
 import com.skuad.inventory.client.SalesClient;
 import com.skuad.inventory.client.SalesClient.ReplenishOutcome;
 import com.skuad.inventory.client.SalesClient.ReplenishRequest;
+import com.skuad.inventory.domain.ReplenishStatus;
 import com.skuad.inventory.domain.StockUsage;
 import com.skuad.inventory.repository.StockUsageRepository;
 import com.skuad.inventory.repository.WarehouseRepository;
@@ -86,17 +87,26 @@ public class AutoReplenisher {
                 new ReplenishRequest.RequestedBy(usage.getActorEmployeeNo(), usage.getActorName()));
     }
 
-    /** 결과를 사용 기록에 남긴다. uncertainBefore = 이 기록 전에 결과를 모른 시도가 있었음(이번 호출 안이나 이전 재시도) */
+    /**
+     * 결과를 사용 기록에 남긴다. uncertainBefore = 이 기록 전에 결과를 모른 시도가 있었음(이번 호출 안이나 이전 재시도).
+     * 행을 잠그고 읽어, 즉시 보내기와 재시도가 겹쳐도 한쪽씩 기록한다. 주문 번호(Ordered)는 확정된 사실이라
+     * 다른 쪽이 먼저 '확인 필요'를 남겼어도 덮어 쓴다. 그 밖의 결과는 아직 보류일 때만 기록한다(PR #37 리뷰)
+     */
     private void record(Long usageId, ReplenishOutcome outcome, boolean countRetry, boolean uncertainBefore) {
         transactionTemplate.executeWithoutResult(status -> {
-            StockUsage usage = stockUsageRepository.findById(usageId).orElseThrow();
+            StockUsage usage = stockUsageRepository.findByIdForUpdate(usageId).orElseThrow();
+            Instant now = Instant.now();
+            if (outcome instanceof ReplenishOutcome.Ordered ordered) {
+                if (usage.needsReplenish() || usage.getReplenishStatus() == ReplenishStatus.CHECK_REQUIRED) {
+                    usage.replenished(ordered.soNumber(), ordered.created(), now);
+                    stockUsageRepository.save(usage);
+                }
+                return;
+            }
             if (!usage.needsReplenish()) {
                 return;
             }
-            Instant now = Instant.now();
-            if (outcome instanceof ReplenishOutcome.Ordered ordered) {
-                usage.replenished(ordered.soNumber(), ordered.created(), now);
-            } else if (outcome instanceof ReplenishOutcome.Rejected rejected) {
+            if (outcome instanceof ReplenishOutcome.Rejected rejected) {
                 boolean uncertain = uncertainBefore || usage.getReplenishRetries() > 0 || usage.getReplenishLastError() != null;
                 if (BUSINESS_ERRORS.contains(rejected.errorCode())
                         || (REQUEST_ERRORS.contains(rejected.errorCode()) && !uncertain)) {
