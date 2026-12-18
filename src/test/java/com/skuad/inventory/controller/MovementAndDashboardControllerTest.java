@@ -171,7 +171,7 @@ class MovementAndDashboardControllerTest {
                 .andExpect(jsonPath("$.error.details.size").exists());
         mockMvc.perform(get("/api/stock-movements").param("sort", "sku"))
                 .andExpect(jsonPath("$.error.details.sort").exists());
-        mockMvc.perform(get("/api/stock-movements").param("types", "FIELD_USE"))
+        mockMvc.perform(get("/api/stock-movements").param("types", "TRANSFER"))   // FIELD_USE는 현장 사용(V3)부터 허용
                 .andExpect(jsonPath("$.error.details.types").exists());
     }
 

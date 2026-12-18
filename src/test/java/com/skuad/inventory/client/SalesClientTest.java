@@ -13,6 +13,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import com.sun.net.httpserver.HttpExchange;
@@ -135,6 +136,94 @@ class SalesClientTest {
 
         assertThatThrownBy(() -> client(base + "/internal/oauth2/token", base).getOutboundStatus("WH-BR-001"))
                 .isInstanceOf(SalesUnavailableException.class);
+    }
+
+    // ===== SO-API-12 자동 발주 =====
+
+    private static final SalesClient.ReplenishRequest REPLENISH = new SalesClient.ReplenishRequest("USE-2026-0001",
+            "WH-BR-001", "OIL-FLT-001", 5, new SalesClient.ReplenishRequest.RequestedBy("BR002", "정민수"));
+
+    @Test
+    void 자동_발주는_본문을_그대로_보내고_SO_번호와_created를_돌려받는다() throws Exception {
+        AtomicReference<String> body = new AtomicReference<>();
+        HttpServer server = httpServer();
+        server.createContext("/internal/oauth2/token", exchange ->
+                respond(exchange, 200, "{\"access_token\":\"service-token\",\"token_type\":\"Bearer\",\"expires_in\":300}"));
+        server.createContext("/internal/sales/sales-orders/auto-replenish", exchange -> {
+            body.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            respond(exchange, 200, "{\"success\":true,\"data\":{\"soNumber\":\"SO-2026-0007\",\"created\":false},\"error\":null}");
+        });
+        String base = "http://127.0.0.1:" + server.getAddress().getPort();
+
+        SalesClient.ReplenishOutcome outcome = client(base + "/internal/oauth2/token", base).autoReplenish(REPLENISH);
+
+        assertThat(outcome).isEqualTo(new SalesClient.ReplenishOutcome.Ordered("SO-2026-0007", false));
+        assertThat(body.get()).isEqualTo("{\"usageNo\":\"USE-2026-0001\",\"warehouseCode\":\"WH-BR-001\",\"sku\":\"OIL-FLT-001\","
+                + "\"quantity\":5,\"requestedBy\":{\"employeeNumber\":\"BR002\",\"name\":\"정민수\"}}");
+    }
+
+    @Test
+    void 자동_발주_4xx는_오류_코드로_5xx와_형식_오류는_결과_모름() throws Exception {
+        AtomicReference<Integer> status = new AtomicReference<>();
+        AtomicReference<String> response = new AtomicReference<>();
+        HttpServer server = httpServer();
+        server.createContext("/internal/oauth2/token", exchange ->
+                respond(exchange, 200, "{\"access_token\":\"service-token\",\"token_type\":\"Bearer\",\"expires_in\":300}"));
+        server.createContext("/internal/sales/sales-orders/auto-replenish", exchange -> respond(exchange, status.get(), response.get()));
+        String base = "http://127.0.0.1:" + server.getAddress().getPort();
+        SalesClient client = client(base + "/internal/oauth2/token", base);
+
+        status.set(404);
+        response.set("{\"success\":false,\"data\":null,\"error\":{\"code\":\"ITEM_NOT_FOUND\"}}");
+        assertThat(client.autoReplenish(REPLENISH)).isEqualTo(new SalesClient.ReplenishOutcome.Rejected(404, "ITEM_NOT_FOUND"));
+        status.set(422);
+        response.set("not json");
+        assertThat(client.autoReplenish(REPLENISH)).isEqualTo(new SalesClient.ReplenishOutcome.Rejected(422, "HTTP_422"));
+        for (String[] c : new String[][]{
+                {"503", "{\"success\":false,\"data\":null,\"error\":{\"code\":\"SO_DEPENDENCY_UNAVAILABLE\"}}"},
+                {"200", "{\"success\":true,\"data\":{\"soNumber\":\"SO-2026-0007\"},\"error\":null}"},
+                {"200", "{\"success\":true,\"data\":{\"soNumber\":\"SO-2026-0007\",\"created\":\"true\"},\"error\":null}"},
+                {"200", "{\"success\":true,\"data\":{\"soNumber\":\"\",\"created\":true},\"error\":null}"},
+                {"200", "{\"success\":false,\"data\":{\"soNumber\":\"SO-2026-0007\",\"created\":true},\"error\":null}"}}) {
+            status.set(Integer.parseInt(c[0]));
+            response.set(c[1]);
+            assertThat(client.autoReplenish(REPLENISH)).as(c[1]).isInstanceOf(SalesClient.ReplenishOutcome.Unknown.class);
+        }
+    }
+
+    @Test
+    void 자동_발주가_401이면_토큰을_새로_받아_한_번만_다시_보낸다() throws Exception {
+        AtomicInteger tokens = new AtomicInteger();
+        AtomicInteger calls = new AtomicInteger();
+        HttpServer server = httpServer();
+        server.createContext("/internal/oauth2/token", exchange -> {
+            int n = tokens.incrementAndGet();
+            respond(exchange, 200, "{\"access_token\":\"token-" + n + "\",\"token_type\":\"Bearer\",\"expires_in\":300}");
+        });
+        server.createContext("/internal/sales/sales-orders/auto-replenish", exchange -> {
+            calls.incrementAndGet();
+            boolean fresh = "Bearer token-2".equals(exchange.getRequestHeaders().getFirst("Authorization"));
+            respond(exchange, fresh ? 200 : 401, fresh
+                    ? "{\"success\":true,\"data\":{\"soNumber\":\"SO-2026-0008\",\"created\":true},\"error\":null}"
+                    : "{\"success\":false,\"data\":null,\"error\":{\"code\":\"AUTH_SERVICE_TOKEN_INVALID\"}}");
+        });
+        String base = "http://127.0.0.1:" + server.getAddress().getPort();
+
+        SalesClient.ReplenishOutcome outcome = client(base + "/internal/oauth2/token", base).autoReplenish(REPLENISH);
+
+        assertThat(outcome).isEqualTo(new SalesClient.ReplenishOutcome.Ordered("SO-2026-0008", true));
+        assertThat(tokens.get()).isEqualTo(2);
+        assertThat(calls.get()).isEqualTo(2);
+    }
+
+    @Test
+    void 자동_발주_토큰을_못_받으면_결과_모름() throws Exception {
+        HttpServer server = httpServer();
+        server.createContext("/internal/oauth2/token", exchange -> respond(exchange, 401, "{\"error\":\"invalid_client\"}"));
+        String base = "http://127.0.0.1:" + server.getAddress().getPort();
+
+        assertThat(client(base + "/internal/oauth2/token", base).autoReplenish(REPLENISH))
+                .isInstanceOf(SalesClient.ReplenishOutcome.Unknown.class);
     }
 
     private HttpServer httpServer() throws IOException {
