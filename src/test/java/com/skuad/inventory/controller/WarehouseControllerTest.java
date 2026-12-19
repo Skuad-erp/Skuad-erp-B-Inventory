@@ -1,5 +1,6 @@
 package com.skuad.inventory.controller;
 
+import java.util.List;
 import static org.hamcrest.Matchers.endsWith;
 import static org.hamcrest.Matchers.everyItem;
 import static org.hamcrest.Matchers.hasSize;
@@ -167,6 +168,23 @@ class WarehouseControllerTest {
                 {"code": "WH-BR-001", "name": "중복", "type": "BRANCH", "supplyWarehouseCode": "WH-HQ-001"}""")
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error.code").value("WAREHOUSE_CODE_DUPLICATED"));
+    }
+
+    @Test
+    void 신규_코드는_숫자_3자리_이상_전체_20자까지_등록된다() throws Exception {
+        // FR-WH-01: 예) WH-BR-1000. 가장 긴 코드는 접두어 6자 + 숫자 14자리 = 20자
+        for (String code : List.of("WH-BR-1000", "WH-BR-12345678901234")) {
+            mockMvc.perform(post("/api/warehouses").contentType(MediaType.APPLICATION_JSON).content("""
+                            {"code": "%s", "name": "새 지점", "type": "BRANCH", "supplyWarehouseCode": "WH-HQ-001"}""".formatted(code)))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.data.code").value(code));
+        }
+        for (String code : List.of("WH-BR-99", "WH-BR-123456789012345")) {   // 2자리, 21자
+            mockMvc.perform(post("/api/warehouses").contentType(MediaType.APPLICATION_JSON).content("""
+                            {"code": "%s", "name": "새 지점", "type": "BRANCH", "supplyWarehouseCode": "WH-HQ-001"}""".formatted(code)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error.details.code").exists());
+        }
     }
 
     @Test
