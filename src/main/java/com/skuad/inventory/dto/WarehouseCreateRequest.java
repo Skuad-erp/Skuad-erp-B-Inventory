@@ -14,7 +14,7 @@ import jakarta.validation.constraints.Size;
  */
 public record WarehouseCreateRequest(
         @NotBlank(message = "필수 값입니다.")
-        @Pattern(regexp = "WH-(HQ|BR)-[0-9]{3}", message = "WH-HQ-숫자3자리 또는 WH-BR-숫자3자리여야 합니다.")
+        @Pattern(regexp = "WH-(HQ|BR)-[0-9]{3,14}", message = "WH-HQ- 또는 WH-BR- 뒤에 숫자 3자리 이상, 전체 20자 이하여야 합니다.")
         String code,
 
         @NotBlank(message = "필수 값입니다.")
