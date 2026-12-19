@@ -8,6 +8,7 @@ import java.time.Clock;
 import java.util.Map;
 
 import com.skuad.inventory.global.security.JwtSigningKeys;
+import com.skuad.inventory.global.security.NoControllerMatcher;
 import com.skuad.inventory.global.security.SecurityExceptionHandler;
 import com.skuad.inventory.global.security.ServiceJwtValidator;
 import com.skuad.inventory.global.security.UserJwtValidator;
@@ -102,7 +103,8 @@ public class SecurityConfig {
     @Profile("!dev")
     public SecurityFilterChain userSecurityFilterChain(HttpSecurity http, JwtSigningKeys keys,
                                                        @Value("${inventory.auth.issuer-uri}") String issuer,
-                                                       SecurityExceptionHandler handler) throws Exception {
+                                                       SecurityExceptionHandler handler,
+                                                       NoControllerMatcher noController) throws Exception {
         JwtDecoder decoder = withValidation(keys.newDecoder(), issuer, new UserJwtValidator());
         return commonSettings(http)
                 .oauth2ResourceServer(oauth2 -> oauth2
@@ -125,6 +127,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/stock-adjustments").access(activeRoles(UserRole.MANAGER))  // AD-API-01: 관리 권한
                         .requestMatchers(HttpMethod.GET, "/api/stock-adjustments/*").access(activeRoles(UserRole.MANAGER)) // AD-API-02·03: 관리 권한
                         .requestMatchers(HttpMethod.POST, "/api/stock-usages").access(activeRoles(UserRole.BRANCH))         // US-API-01: 지점장·지점 직원
+                        // 없는 경로·지원하지 않는 메서드만 통과 → 404·405. 규칙을 빠뜨린 API는 아래 denyAll에서 막힌다
+                        .requestMatchers(noController).access(activeUser())
                         .anyRequest().denyAll())
                 .exceptionHandling(exceptions -> exceptions
                         .authenticationEntryPoint(handler)
