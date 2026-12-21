@@ -88,6 +88,8 @@ class DemoHistorySeederTest {
                 "WH-HQ-002 BRK-PAD-FR-001");   // SO-2026-0005 승인 거부 시연
         assertThat(jdbcTemplate.queryForList(belowSafety.formatted("AND s.current_qty = 0"), String.class))
                 .containsExactly("WH-BR-001 ENG-OIL-5W30-1L", "WH-HQ-001 RLY-12V-30A-01");
+        // 보충 뒤 전체 재고 합계(이력 생성기에서 계산). CSV가 의도치 않게 바뀌면 여기서 잡힌다
+        assertThat(count("SELECT sum(current_qty) FROM stock")).isEqualTo(22757);
         // 부산 창고 브레이크 패드는 4개 그대로(10개 요청은 승인 거부)
         assertThat(count("""
                 SELECT s.current_qty FROM stock s JOIN warehouse w ON w.id = s.warehouse_id
@@ -206,6 +208,22 @@ class DemoHistorySeederTest {
                 SELECT (SELECT count(*) FROM stock_movement) AS movements, (SELECT count(*) FROM stock_adjustment) AS adjustments,
                        (SELECT count(*) FROM stock_usage) AS usages, (SELECT count(*) FROM stock_change) AS changes"""))
                 .isEqualTo(before);
+    }
+
+    @Test
+    @Transactional
+    void 반영_막기_기록이_남은_DB에는_샘플_재고만_넣고_이력은_넣지_않는다() throws Exception {
+        // 재고·원장은 비었지만 시연 주문번호에 대한 반영 막기(IV-API-08)만 남은 상태 (테스트 끝에 롤백)
+        jdbcTemplate.execute("""
+                TRUNCATE stock, stock_movement, stock_change_line, stock_change, stock_usage, stock_adjustment, stock_change_void""");
+        jdbcTemplate.update("INSERT INTO stock_change_void (order_no, change_type, caller_service) VALUES ('PO-2026-9001', 'PO_RECEIVE', 'procurement')");
+
+        inventorySeedRunner.run(new DefaultApplicationArguments());
+
+        assertThat(count("SELECT count(*) FROM stock")).isEqualTo(801);
+        assertThat(count("SELECT count(*) FROM stock_movement")).isEqualTo(752);
+        assertThat(count("SELECT count(*) FROM stock_change")).isZero();
+        assertThat(count("SELECT count(*) FROM stock_change_void WHERE order_no = 'PO-2026-9001'")).isEqualTo(1);
     }
 
     private Integer count(String sql) {

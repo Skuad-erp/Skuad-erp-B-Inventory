@@ -25,7 +25,8 @@ import org.springframework.transaction.annotation.Transactional;
  * 1) 창고 85: 모든 프로파일. 본사를 먼저 넣는다(지점이 담당 본사 창고를 참조)
  * 2) 부품 사본 42: 모든 프로파일. 재고보다 먼저(stock.sku → item_snapshot FK)
  * 3) 재고 801 + 초기 원장 752: demo-enabled(dev)일 때만. 재고와 이동 원장이 둘 다 비어 있을 때만 한 번에 넣는다
- * 4) 6개월 이동 이력(DemoHistorySeeder): 3)과 같은 조건에 history-enabled까지 켜져 있을 때만. 이때 초기 원장은 6/1로 기록한다
+ * 4) 6개월 이동 이력(DemoHistorySeeder): 3)과 같은 조건에 history-enabled까지 켜져 있을 때만. 이때 초기 원장은 6/1로 기록한다.
+ *    재고 변경·반영 막기·조정·현장 사용 기록이 하나라도 있으면 이력은 넣지 않는다(남은 기록과 같은 번호를 덮지 않게, PR #43 리뷰)
  * 몇 번 재기동해도 결과가 같다(이미 있는 창고·부품은 건너뛰고, 재고나 이동 원장이 있으면 재고·원장은 통째로 건너뜀).
  * 하나라도 실패하면 전부 롤백한다(CSV 읽기 실패 같은 checked 예외 포함).
  */
@@ -135,11 +136,15 @@ public class InventorySeedRunner implements ApplicationRunner {
         if (stocks != rows.size()) {
             throw new IllegalStateException("재고 시드: CSV " + rows.size() + "행 중 " + stocks + "행만 적재됨(없는 창고 코드 확인)");
         }
+        boolean loadHistory = historyEnabled && !hasBusinessRecords();
+        if (historyEnabled && !loadHistory) {
+            log.warn("이력 시드: 재고 변경·반영 막기·조정·현장 사용 기록이 남아 있어 6개월 이력은 넣지 않음(DB 상태 확인 필요)");
+        }
         // 이력을 넣으면 초기 원장은 이력보다 앞선 6/1, 아니면 지금 시각
-        OffsetDateTime initialAt = historyEnabled ? DemoHistorySeeder.INITIAL_STOCK_AT : OffsetDateTime.now();
+        OffsetDateTime initialAt = loadHistory ? DemoHistorySeeder.INITIAL_STOCK_AT : OffsetDateTime.now();
         int movements = jdbcTemplate.update(INSERT_INITIAL_MOVEMENTS, initialAt);
         log.info("재고 시드: 재고 {}행, 초기 원장 {}건 적재", stocks, movements);
-        if (historyEnabled) {
+        if (loadHistory) {
             demoHistorySeeder.seed(historyFile);
         }
     }
@@ -171,6 +176,13 @@ public class InventorySeedRunner implements ApplicationRunner {
             }
         }
         return rows;
+    }
+
+    /** 이력 시드와 같은 키(주문번호·조정번호·현장 사용 번호)를 쓰는 기록이 이미 있는지. 반영 막기만 남은 경우도 포함 */
+    private boolean hasBusinessRecords() {
+        return exists("""
+                SELECT EXISTS (SELECT 1 FROM stock_change) OR EXISTS (SELECT 1 FROM stock_change_void)
+                    OR EXISTS (SELECT 1 FROM stock_adjustment) OR EXISTS (SELECT 1 FROM stock_usage)""");
     }
 
     private boolean exists(String sql) {
