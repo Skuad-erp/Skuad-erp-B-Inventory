@@ -73,5 +73,8 @@ inventory:
     warehouses: classpath:seed/warehouses.csv
     items: classpath:seed/items.csv
     stocks: classpath:seed/initial_stocks.csv
+    history: classpath:seed/demo_history.csv
     # 재고 801·초기 원장 752(데모 데이터)는 dev 프로파일에서만 (NFR-08)
     demo-enabled: false
+    # 재고와 함께 시연용 6개월 이동 이력(입고·출고·현장 사용·조정·실사 20건)도 넣을지. demo-enabled가 켜졌을 때만 적용
+    history-enabled: true

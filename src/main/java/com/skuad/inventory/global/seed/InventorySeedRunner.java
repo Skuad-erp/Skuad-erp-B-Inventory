@@ -4,6 +4,7 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -24,6 +25,7 @@ import org.springframework.transaction.annotation.Transactional;
  * 1) 창고 85: 모든 프로파일. 본사를 먼저 넣는다(지점이 담당 본사 창고를 참조)
  * 2) 부품 사본 42: 모든 프로파일. 재고보다 먼저(stock.sku → item_snapshot FK)
  * 3) 재고 801 + 초기 원장 752: demo-enabled(dev)일 때만. 재고와 이동 원장이 둘 다 비어 있을 때만 한 번에 넣는다
+ * 4) 6개월 이동 이력(DemoHistorySeeder): 3)과 같은 조건에 history-enabled까지 켜져 있을 때만. 이때 초기 원장은 6/1로 기록한다
  * 몇 번 재기동해도 결과가 같다(이미 있는 창고·부품은 건너뛰고, 재고나 이동 원장이 있으면 재고·원장은 통째로 건너뜀).
  * 하나라도 실패하면 전부 롤백한다(CSV 읽기 실패 같은 checked 예외 포함).
  */
@@ -59,13 +61,14 @@ public class InventorySeedRunner implements ApplicationRunner {
     /** 현재고가 0보다 큰 재고 행마다 초기 원장 1건 (D-14: ADJUST, 사유 초기 재고, 실행자 SYSTEM) */
     private static final String INSERT_INITIAL_MOVEMENTS = """
             INSERT INTO stock_movement (warehouse_id, sku, delta, qty_after, movement_type, reason,
-                                        source_type, actor_employee_no, actor_name)
-            SELECT warehouse_id, sku, current_qty, current_qty, 'ADJUST', 'INITIAL_STOCK', 'SEED', 'SYSTEM', '시스템'
+                                        source_type, actor_employee_no, actor_name, occurred_at)
+            SELECT warehouse_id, sku, current_qty, current_qty, 'ADJUST', 'INITIAL_STOCK', 'SEED', 'SYSTEM', '시스템', ?
             FROM stock
             WHERE current_qty > 0
             """;
 
     private final JdbcTemplate jdbcTemplate;
+    private final DemoHistorySeeder demoHistorySeeder;
 
     @Value("${inventory.seed.warehouses}")
     private Resource warehouseFile;
@@ -76,9 +79,16 @@ public class InventorySeedRunner implements ApplicationRunner {
     @Value("${inventory.seed.stocks}")
     private Resource stockFile;
 
+    @Value("${inventory.seed.history}")
+    private Resource historyFile;
+
     /** 재고·초기 원장(데모 데이터)까지 넣을지. dev 프로파일에서만 true */
     @Value("${inventory.seed.demo-enabled:false}")
     private boolean demoEnabled;
+
+    /** 재고와 함께 6개월 이동 이력까지 넣을지. demo-enabled가 켜졌을 때만 의미가 있다 */
+    @Value("${inventory.seed.history-enabled:false}")
+    private boolean historyEnabled;
 
     @Override
     @Transactional(rollbackFor = Exception.class) // 어떤 예외든 롤백
@@ -125,8 +135,13 @@ public class InventorySeedRunner implements ApplicationRunner {
         if (stocks != rows.size()) {
             throw new IllegalStateException("재고 시드: CSV " + rows.size() + "행 중 " + stocks + "행만 적재됨(없는 창고 코드 확인)");
         }
-        int movements = jdbcTemplate.update(INSERT_INITIAL_MOVEMENTS);
+        // 이력을 넣으면 초기 원장은 이력보다 앞선 6/1, 아니면 지금 시각
+        OffsetDateTime initialAt = historyEnabled ? DemoHistorySeeder.INITIAL_STOCK_AT : OffsetDateTime.now();
+        int movements = jdbcTemplate.update(INSERT_INITIAL_MOVEMENTS, initialAt);
         log.info("재고 시드: 재고 {}행, 초기 원장 {}건 적재", stocks, movements);
+        if (historyEnabled) {
+            demoHistorySeeder.seed(historyFile);
+        }
     }
 
     /** 머리글을 확인하고 각 행을 칸 배열로 읽는다(시드 CSV에는 따옴표·쉼표가 든 값이 없다) */
