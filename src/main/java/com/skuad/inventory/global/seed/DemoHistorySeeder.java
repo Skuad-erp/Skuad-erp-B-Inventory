@@ -87,7 +87,7 @@ public class DemoHistorySeeder {
                 default -> throw new IllegalStateException("이력 시드 " + e.line() + "행: 모르는 업무 " + e.event());
             }
         }
-        // 다음 실제 조정·현장 사용 번호가 시드 뒤로 이어지게(ADJ-2026-0357 다음 0358)
+        // 다음 실제 조정·현장 사용 번호가 시드 뒤로 이어지게(시드가 마지막 번호를 쓰면 다음 번호부터)
         jdbcTemplate.update("""
                 INSERT INTO adjustment_sequence (year, last_no) VALUES (2026, ?)
                 ON CONFLICT (year) DO UPDATE SET last_no = GREATEST(adjustment_sequence.last_no, EXCLUDED.last_no)""", adjustments);

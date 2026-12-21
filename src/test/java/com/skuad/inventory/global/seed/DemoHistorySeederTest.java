@@ -65,25 +65,44 @@ class DemoHistorySeederTest {
     }
 
     @Test
-    void 샘플_재고_수량은_그대로이고_강남_릴레이_한_행만_늘어난다() {
-        assertThat(count("SELECT count(*) FROM stock")).isEqualTo(802);
+    void 샘플_재고_행에_강남_부산_릴레이_두_행만_늘어난다() {
+        assertThat(count("SELECT count(*) FROM stock")).isEqualTo(803);
         assertThat(count("SELECT count(*) FROM stock_movement WHERE source_type = 'SEED'")).isEqualTo(752);
         var row = jdbcTemplate.queryForMap("""
                 SELECT s.current_qty, s.safety_stock FROM stock s JOIN warehouse w ON w.id = s.warehouse_id
                 WHERE w.code = 'WH-HQ-001' AND s.sku = 'ENG-OIL-5W30-1L'""");
         assertThat(row).containsEntry("current_qty", 245).containsEntry("safety_stock", 50);
-        assertThat(count("SELECT sum(current_qty) FROM stock")).isEqualTo(19719 + 2);
     }
 
     @Test
-    void 초기_원장은_이력보다_앞선_6월_1일이고_이력은_7월부터_12월까지_퍼져_있다() {
+    void 보충_입고_뒤_안전재고_미만은_샘플_주문과_시연에_이어진_다섯_행뿐이다() {
+        String belowSafety = """
+                SELECT w.code || ' ' || s.sku FROM stock s JOIN warehouse w ON w.id = s.warehouse_id
+                JOIN item_snapshot i ON i.sku = s.sku
+                WHERE s.current_qty < COALESCE(s.safety_stock, i.default_safety_stock) %s ORDER BY 1""";
+        assertThat(jdbcTemplate.queryForList(belowSafety.formatted(""), String.class)).containsExactly(
+                "WH-BR-001 BAT-12V-60",        // SO-2026-0003 도착 대기
+                "WH-BR-001 BRK-PAD-FR-001",    // SO-2026-0003 도착 대기
+                "WH-BR-001 ENG-OIL-5W30-1L",   // SO-2026-0004 요청 중
+                "WH-HQ-001 RLY-12V-30A-01",    // PO-2026-0004 보충 발주 · 시나리오 4
+                "WH-HQ-002 BRK-PAD-FR-001");   // SO-2026-0005 승인 거부 시연
+        assertThat(jdbcTemplate.queryForList(belowSafety.formatted("AND s.current_qty = 0"), String.class))
+                .containsExactly("WH-BR-001 ENG-OIL-5W30-1L", "WH-HQ-001 RLY-12V-30A-01");
+        // 부산 창고 브레이크 패드는 4개 그대로(10개 요청은 승인 거부)
+        assertThat(count("""
+                SELECT s.current_qty FROM stock s JOIN warehouse w ON w.id = s.warehouse_id
+                WHERE w.code = 'WH-HQ-002' AND s.sku = 'BRK-PAD-FR-001'""")).isEqualTo(4);
+    }
+
+    @Test
+    void 초기_원장은_6월_1일이고_6월_보충_입고_뒤_12월까지_이력이_퍼져_있다() {
         assertThat(count("""
                 SELECT count(*) FROM stock_movement
                 WHERE source_type = 'SEED' AND occurred_at <> TIMESTAMPTZ '2026-06-01 09:00:00+09'""")).isZero();
         assertThat(jdbcTemplate.queryForList("""
                 SELECT DISTINCT to_char(occurred_at AT TIME ZONE 'Asia/Seoul', 'YYYY-MM') FROM stock_movement
                 WHERE source_type <> 'SEED' ORDER BY 1""", String.class))
-                .containsExactly("2026-07", "2026-08", "2026-09", "2026-10", "2026-11", "2026-12");
+                .containsExactly("2026-06", "2026-07", "2026-08", "2026-09", "2026-10", "2026-11", "2026-12");
         // 입고·출고·현장 사용·조정 네 유형 모두 여러 날짜에
         assertThat(jdbcTemplate.queryForList("""
                 SELECT movement_type::text FROM stock_movement WHERE source_type <> 'SEED'
@@ -97,7 +116,7 @@ class DemoHistorySeederTest {
 
     @Test
     void 시나리오_4_강남_릴레이는_30개가_들어와_현장_사용_28회_뒤_2개가_남는다() {
-        List<MovementListItemResponse> rows = movementSearchRepository.search(null,
+        List<MovementListItemResponse> rows = movementSearchRepository.search(List.of("WH-HQ-001", "WH-BR-001"),
                 OffsetDateTime.of(2026, 6, 28, 0, 0, 0, 0, ZoneOffset.ofHours(9)),
                 OffsetDateTime.of(2026, 12, 29, 0, 0, 0, 0, ZoneOffset.ofHours(9)),
                 RELAY, null, "occurredAt", "asc", 100, 0).rows();
@@ -126,6 +145,25 @@ class DemoHistorySeederTest {
         assertThat(count("""
                 SELECT count(*) FROM stock_usage u JOIN warehouse w ON w.id = u.warehouse_id
                 WHERE w.code = 'WH-BR-001' AND u.sku = 'RLY-12V-30A-01' AND u.replenish_status = 'NOT_NEEDED'""")).isEqualTo(28);
+    }
+
+    @Test
+    void 부산_광안리지점에도_릴레이가_있어_지점마다_자기_이력만_좁혀_볼_수_있다() {
+        OffsetDateTime from = OffsetDateTime.of(2026, 6, 28, 0, 0, 0, 0, ZoneOffset.ofHours(9));
+        OffsetDateTime to = OffsetDateTime.of(2026, 12, 29, 0, 0, 0, 0, ZoneOffset.ofHours(9));
+
+        List<MovementListItemResponse> busan = movementSearchRepository.search(List.of("WH-BR-038"), from, to,
+                RELAY, null, "occurredAt", "asc", 100, 0).rows();
+
+        assertThat(busan).hasSize(7).allSatisfy(r -> assertThat(r.warehouseCode()).isEqualTo("WH-BR-038"));
+        assertThat(busan.get(0).type().name()).isEqualTo("INBOUND");
+        assertThat(busan.subList(1, 7)).allSatisfy(r -> assertThat(r.actorEmployeeNo()).isEqualTo("BR004"));
+        assertThat(count("""
+                SELECT s.current_qty FROM stock s JOIN warehouse w ON w.id = s.warehouse_id
+                WHERE w.code = 'WH-BR-038' AND s.sku = 'RLY-12V-30A-01'""")).isEqualTo(4);
+        // 본사(창고 지정 없음)는 강남 31건 + 부산 창고 출고 1건 + 광안리 7건
+        assertThat(movementSearchRepository.search(null, from, to, RELAY, null, "occurredAt", "asc", 100, 0).totalCount())
+                .isEqualTo(39);
     }
 
     @Test
