@@ -121,6 +121,7 @@ Gateway를 거쳐 웹과 모바일이 호출합니다. 사용자 Access 토큰�
 | 현장 사용 | 앱이 만든 `requestId` |
 
 - 같은 값이 다시 오면 재고는 그대로 두고 처음 결과를 답합니다.
+- 현장 사용의 수량은 처음 결과 그대로지만, 자동 발주 상태(`autoReplenish`)는 다시 요청한 시점의 상태입니다. 처음에 `PENDING`이었어도 나중에는 `CREATED`와 발주 번호가 올 수 있습니다.
 - 값은 같은데 내용이 다르면 422로 거절합니다.
 - 동시에 와도 한 건씩 처리하고, 잠근 뒤 이미 처리했는지 다시 확인합니다.
 
@@ -160,7 +161,7 @@ flowchart LR
 | --- | --- |
 | 없음 (`OUT`) | 현재고 0 |
 | 부족 (`SHORTAGE`) | 안전재고보다 적음 |
-| 과잉 (`EXCESS`) | 안전재고의 3배를 넘음 |
+| 과잉 (`EXCESS`) | 안전재고가 1 이상이고, 현재고가 그 3배를 넘음 |
 | 정상 (`NORMAL`) | 그 외 |
 
 - 안전재고는 창고별로 정한 값을 먼저 쓰고, 없으면 부품의 기본값을 씁니다.
@@ -187,7 +188,7 @@ flowchart LR
 JDK 17과 Docker가 필요합니다. 아래 명령은 이 레포의 최상위 폴더에서 실행합니다.
 
 ```bash
-docker compose up -d
+docker compose up -d --wait
 SPRING_PROFILES_ACTIVE=dev ./gradlew bootRun
 ```
 
@@ -204,17 +205,20 @@ curl "http://localhost:8080/api/stocks?keyword=ENG-OIL&warehouseCodes=WH-HQ-001&
 | 데이터 | 넣는 조건 |
 | --- | --- |
 | 창고 85곳, 부품 사본 42종 | 항상, 이미 있으면 건너뜀 |
-| 시연용 재고와 6개월 이동 이력 | `dev` 프로필이거나 `INVENTORY_SEED_DEMOENABLED=true`이고, 재고와 이력이 비어 있을 때 |
+| 시연용 재고 | `dev` 프로필이거나 `INVENTORY_SEED_DEMOENABLED=true`이고, 재고와 이동 이력이 비어 있을 때 |
+| 시연용 6개월 이동 이력 | 위 조건에 더해 재고 변경, 반영 막기, 조정, 현장 사용 기록도 없을 때 |
 
 > `dev` 프로필은 로컬 개발용이라 **인증 없이 모든 요청을 허용**합니다. 배포 환경에서는 켜지 않습니다.
-> 현장 사용, 재고 조정처럼 부품 정보를 확인하는 기능은 Item도 실행 중이어야 합니다.
+> 현장 사용과 재고 조정은 Item에서 부품 정보를 확인하므로 `dev`에서도 **Item과 User/Auth가 실행 중이어야** 합니다.
+> 아래 환경변수의 `INVENTORY_CLIENT_SECRET`, `AUTH_TOKEN_URI`, `ITEM_BASE_URL`도 맞춰야 하며, 그렇지 않으면 503(`ITEM_SERVICE_UNAVAILABLE`)으로 답합니다. 이 기능은 Infra의 통합 Compose로 확인하는 것이 간단합니다.
 
 종료할 때는 `docker compose down`, DB 데이터까지 지울 때는 `docker compose down -v`를 실행합니다.
 전체 서비스를 함께 실행하는 방법은 [Infra README](https://github.com/Skuad-erp/Skuad-erp-B-Infra#readme)에 있습니다.
 
 ## 환경변수
 
-`dev` 프로필이 아닐 때 필요합니다. 예시는 [.env.example](.env.example)에 있습니다.
+`dev` 프로필은 DB 기본값이 있어 설정 없이 실행할 수 있습니다. 다만 Item이나 Sales를 부르는 기능은 `dev`에서도 서비스 토큰과 주소 설정이 필요합니다.
+예시는 [.env.example](.env.example)에 있습니다.
 
 | 환경변수 | 설명 | 기본값 |
 | --- | --- | --- |
